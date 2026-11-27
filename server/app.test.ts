@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import type { AddressInfo } from 'node:net'
+import type { Server } from 'node:http'
+import { createFAQApp } from './app.ts'
+import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
+
+describe('FAQ API', () => {
+  let server: Server
+  let baseUrl: string
+  let providerAvailable = true
+  let providerError = false
+  let healthAvailable = true
+  const calls: Array<{ question: string; history?: FAQMessage[] }> = []
+
+  const provider: FAQAnswerProvider = {
+    async generateAnswer(question, history) {
+      calls.push({ question, history })
+      if (providerError) {
+        throw new Error('test provider failure')
+      }
+      return 'A test answer.'
+    },
+  }
+
+  before(async () => {
+    const app = createFAQApp({
+      provider,
+      providerName: 'test',
+      model: 'test-model',
+      async checkHealth() {
+        if (!healthAvailable) {
+          throw new Error('test health failure')
+        }
+        return providerAvailable
+      },
+    })
+
+    server = app.listen(0, '127.0.0.1')
+    await new Promise<void>((resolve) => server.once('listening', resolve))
+    const address = server.address() as AddressInfo
+    baseUrl = `http://127.0.0.1:${address.port}`
+  })
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()))
+    })
+  })
+
+  it('reports provider health and model', async () => {
+    const response = await fetch(`${baseUrl}/api/health`)
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), {
+      status: 'ok',
+      provider: 'test',
+      model: 'test-model',
+    })
+  })
+
+  it('reports unavailable health when the provider is unavailable or errors', async () => {
+    providerAvailable = false
+    let response = await fetch(`${baseUrl}/api/health`)
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), {
+      status: 'unavailable',
+      provider: 'test',
+      model: 'test-model',
+    })
+
+    providerAvailable = true
+    healthAvailable = false
+    response = await fetch(`${baseUrl}/api/health`)
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), {
+      status: 'unavailable',
+      provider: 'test',
+      model: 'test-model',
+    })
+    healthAvailable = true
+  })
+
+  it('rejects missing and oversized questions before calling the provider', async () => {
+    const startingCallCount = calls.length
+    const missingResponse = await fetch(`${baseUrl}/api/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '  ' }),
+    })
+    assert.equal(missingResponse.status, 400)
+    assert.deepEqual(await missingResponse.json(), { error: 'Question is required.' })
+
+    const oversizedResponse = await fetch(`${baseUrl}/api/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'q'.repeat(501) }),
+    })
+    assert.equal(oversizedResponse.status, 400)
+    assert.deepEqual(await oversizedResponse.json(), {
+      error: 'Question must be 500 characters or fewer.',
+    })
+    assert.equal(calls.length, startingCallCount)
+  })
+
+  it('rejects malformed or oversized conversation history', async () => {
+    const invalidHistories: unknown[] = [
+      [{ role: 'system', content: 'not allowed' }],
+      [{ role: 'user', content: 'q'.repeat(4_001) }],
+      Array.from({ length: 11 }, () => ({ role: 'user', content: 'question' })),
+    ]
+
+    for (const history of invalidHistories) {
+      const response = await fetch(`${baseUrl}/api/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'A question', history }),
+      })
+      assert.equal(response.status, 400)
+      assert.deepEqual(await response.json(), {
+        error: 'History contains an invalid message.',
+      })
+    }
+  })
+
+  it('passes validated question and conversation context to the provider', async () => {
+    const history: FAQMessage[] = [
+      { role: 'user', content: 'Name a planet.' },
+      { role: 'assistant', content: 'Mars.' },
+    ]
+    const response = await fetch(`${baseUrl}/api/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '  What about another?  ', history }),
+    })
+
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { answer: 'A test answer.' })
+    assert.deepEqual(calls.at(-1), { question: 'What about another?', history })
+  })
+
+  it('returns a sanitized error when the provider fails', async (context) => {
+    providerError = true
+    context.mock.method(console, 'error', () => {})
+
+    const response = await fetch(`${baseUrl}/api/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'A question' }),
+    })
+
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), {
+      error: 'The answer service is unavailable. Please try again.',
+    })
+    providerError = false
+  })
+})

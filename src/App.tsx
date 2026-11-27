@@ -1,122 +1,369 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useRef, useState, type FormEvent } from 'react'
+import TriggerPage from './components/TriggerPage.tsx'
 import './App.css'
 
-function App() {
-  const [count, setCount] = useState(0)
+const MAX_QUESTION_LENGTH = 500
+const MAX_CONTEXT_MESSAGES = 10
+const EXAMPLE_QUESTIONS = [
+  'What is the difference between weather and climate?',
+  'How does a password manager work?',
+  'Why is the sky blue?',
+]
+
+interface AnswerResponse {
+  answer?: unknown
+  error?: unknown
+}
+
+interface FAQMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+interface FAQTurn {
+  id: string
+  question: string
+  answer: string
+}
+
+function AskAwayApp() {
+  const nextTurnId = useRef(0)
+  const [question, setQuestion] = useState('')
+  const [conversation, setConversation] = useState<FAQTurn[]>([])
+  const [error, setError] = useState('')
+  const [isLoading, setIsLoading] = useState(false)
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmedQuestion = question.trim()
+
+    if (!trimmedQuestion || isLoading) {
+      return
+    }
+
+    setIsLoading(true)
+    setError('')
+
+    try {
+      const history: FAQMessage[] = conversation
+        .slice(-MAX_CONTEXT_MESSAGES / 2)
+        .flatMap((turn) => [
+          { role: 'user', content: turn.question },
+          { role: 'assistant', content: turn.answer },
+        ])
+      const response = await fetch('/api/answer', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ question: trimmedQuestion, history }),
+      })
+      const result = (await response.json()) as AnswerResponse
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === 'string'
+            ? result.error
+            : 'We could not get an answer. Please try again.',
+        )
+      }
+
+      const answer = result.answer
+      if (typeof answer !== 'string' || !answer.trim()) {
+        throw new Error('The answer service returned an empty response. Please try again.')
+      }
+
+      const id = `turn-${nextTurnId.current++}`
+      setConversation((currentConversation) => [
+        ...currentConversation,
+        { id, question: trimmedQuestion, answer },
+      ])
+      setQuestion('')
+    } catch (requestError) {
+      setError(
+        requestError instanceof TypeError
+          ? 'Could not reach the answer service. Check that the local app is running and try again.'
+          : requestError instanceof Error
+            ? requestError.message
+            : 'Something went wrong. Please try again.',
+      )
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
+    <main className="faq-page">
+      <header className="site-header">
+        <a className="brand" href="/" aria-label="Curio home">
+          <span className="brand-mark" aria-hidden="true">
+            ?
+          </span>
+          <span>curio</span>
+        </a>
+        <span className="header-note">A little curiosity goes a long way</span>
+      </header>
+
+      <section className="faq-content" aria-labelledby="page-title">
+        <div className="intro">
+          <span className="eyebrow">
+            <span className="eyebrow-dot" aria-hidden="true" />
+            YOUR AI QUESTION DESK
+          </span>
+          <h1 id="page-title">
+            Ask away.
+            <br />
+            <span>We’re all ears.</span>
+          </h1>
           <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
+            Big question, small question, question you just thought of in the
+            shower. Type it in and let’s figure it out.
           </p>
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
+
+        <form className="question-card" onSubmit={handleSubmit}>
+          <label htmlFor="question">
+            {conversation.length > 0 ? 'What would you like to ask next?' : 'What’s on your mind?'}
+          </label>
+          <textarea
+            id="question"
+            name="question"
+            value={question}
+            onChange={(event) => {
+              setQuestion(event.target.value)
+              setError('')
+            }}
+            placeholder={
+              conversation.length > 0 ? 'Ask a follow-up...' : 'Ask us anything...'
+            }
+            maxLength={MAX_QUESTION_LENGTH}
+            rows={4}
+            required
+            aria-describedby="question-hint question-count"
+            disabled={isLoading}
+          />
+          <div className="form-footer">
+            <span id="question-hint">Be curious. Keep it kind.</span>
+            <span id="question-count" aria-live="polite">
+              {question.length}/{MAX_QUESTION_LENGTH}
+            </span>
+          </div>
+          <button
+            className="ask-button"
+            type="submit"
+            disabled={isLoading || !question.trim()}
+          >
+            {isLoading ? (
+              <>
+                <span className="spinner" aria-hidden="true" />
+                Thinking...
+              </>
+            ) : (
+              <>
+                {conversation.length > 0 ? 'Ask a follow-up' : 'Get an answer'}{' '}
+                <span aria-hidden="true">↗</span>
+              </>
+            )}
+          </button>
+        </form>
+
+        {conversation.length === 0 && !error && !isLoading && (
+          <div className="suggestions">
+            <p>Need a place to start?</p>
+            <div className="suggestion-list">
+              {EXAMPLE_QUESTIONS.map((example) => (
+                <button
+                  className="suggestion"
+                  key={example}
+                  type="button"
+                  onClick={() => setQuestion(example)}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {isLoading && (
+          <div className="response-card loading-card" role="status" aria-live="polite">
+            <span className="response-icon" aria-hidden="true">
+              ✳
+            </span>
+            <div>
+              <h2>Putting a thought together...</h2>
+              <p>This can take a little while when the local model is warming up.</p>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="response-card error-card" role="alert">
+            <span className="response-icon" aria-hidden="true">
+              !
+            </span>
+            <div>
+              <h2>We hit a snag</h2>
+              <p>{error}</p>
+            </div>
+          </div>
+        )}
+
+        {conversation.length > 0 && (
+          <section className="conversation" aria-label="Conversation">
+            <div className="conversation-header">
+              <span>
+                Conversation <span className="turn-count">{conversation.length}</span>
+              </span>
+              <button
+                className="clear-button"
+                type="button"
+                onClick={() => {
+                  setConversation([])
+                  setQuestion('')
+                  setError('')
+                }}
+                disabled={isLoading}
+              >
+                Clear conversation
+              </button>
+            </div>
+            {conversation.map((turn, index) => (
+              <div className="conversation-turn" key={turn.id}>
+                <div className="user-question">
+                  <span className="user-label">YOU ASKED</span>
+                  <p>{turn.question}</p>
+                </div>
+                <section
+                  className="response-card answer-card"
+                  aria-labelledby={`answer-title-${index}`}
+                >
+                  <div className="answer-heading">
+                    <span className="response-icon" aria-hidden="true">
+                      ✳
+                    </span>
+                    <div>
+                      <span className="answer-label">YOUR ANSWER</span>
+                      <h2 id={`answer-title-${index}`}>Here’s what we found</h2>
+                    </div>
+                  </div>
+                  <p className="answer-copy">{turn.answer}</p>
+                  <p className="answer-disclaimer">
+                    AI can make mistakes. For important topics, double-check with a trusted
+                    source.
+                  </p>
+                </section>
+              </div>
+            ))}
+          </section>
+        )}
       </section>
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank" rel="noopener">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank" rel="noopener">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Read the React documentation
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank" rel="noopener">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank" rel="noopener">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank" rel="noopener">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank" rel="noopener">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <footer className="site-footer">
+        <span>Made for the endlessly curious.</span>
+        <span className="local-badge">
+          <span className="local-dot" aria-hidden="true" />
+          Running locally
+        </span>
+      </footer>
+    </main>
   )
+}
+
+function Dashboard() {
+  return (
+    <main className="dashboard-page">
+      <header className="dashboard-header">
+        <a className="brand" href="/" aria-label="Curio dashboard">
+          <span className="brand-mark" aria-hidden="true">
+            ?
+          </span>
+          <span>curio</span>
+        </a>
+        <span className="header-note">Your local AI playground</span>
+      </header>
+
+      <section className="dashboard-content" aria-labelledby="dashboard-title">
+        <span className="eyebrow">
+          <span className="eyebrow-dot" aria-hidden="true" />
+          LOCAL AI PROJECTS
+        </span>
+        <h1 id="dashboard-title">
+          A space for
+          <br />
+          <span>curious ideas.</span>
+        </h1>
+        <p className="dashboard-description">
+          Small experiments, powered by AI running right here on your machine.
+        </p>
+
+        <section className="project-list" aria-label="Projects">
+          <a className="project-card" href="/askaway">
+            <span className="project-icon" aria-hidden="true">
+              ?
+            </span>
+            <span className="project-copy">
+              <span className="project-status">
+                <span className="local-dot" aria-hidden="true" />
+                READY TO EXPLORE
+              </span>
+              <span className="project-title">Ask Away</span>
+              <span className="project-description">
+                Ask a question, get an answer, and follow the conversation wherever it goes.
+              </span>
+            </span>
+            <span className="project-arrow" aria-hidden="true">
+              ↗
+            </span>
+          </a>
+          <a className="project-card" href="/trigger">
+            <span className="project-icon trigger-project-icon" aria-hidden="true">
+              ↗
+            </span>
+            <span className="project-copy">
+              <span className="project-status">
+                <span className="local-dot" aria-hidden="true" />
+                READY TO EXPLORE
+              </span>
+              <span className="project-title">Trigger</span>
+              <span className="project-description">
+                Choose a button to ask a preset question and get a fresh answer from Ollama.
+              </span>
+            </span>
+            <span className="project-arrow" aria-hidden="true">
+              ↗
+            </span>
+          </a>
+        </section>
+
+        <p className="dashboard-footnote">
+          More local AI projects can find a home here soon.
+        </p>
+      </section>
+
+      <footer className="site-footer">
+        <span>Made for the endlessly curious.</span>
+        <span className="local-badge">
+          <span className="local-dot" aria-hidden="true" />
+          Running locally
+        </span>
+      </footer>
+    </main>
+  )
+}
+
+function App() {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/'
+
+  if (path === '/askaway') {
+    return <AskAwayApp />
+  }
+
+  if (path === '/trigger') {
+    return <TriggerPage />
+  }
+
+  return <Dashboard />
 }
 
 export default App

@@ -1,0 +1,236 @@
+.trigger-page {
+  --ink: #202b25;
+  --muted: #788179;
+  --line: #e6e9e3;
+  --paper: #fbfcf8;
+  --green: #355d3d;
+  --green-dark: #294c31;
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% 33%, rgba(231, 240, 218, 0.62), transparent 38%),
+    var(--paper);
+  color: var(--ink);
+  text-align: left;
+}
+
+.trigger-content {
+  width: min(100% - 40px, 620px);
+  margin: 0 auto;
+  padding: clamp(54px, 9vh, 100px) 0 64px;
+}
+
+.trigger-content .intro {
+  margin-bottom: 34px;
+  text-align: center;
+}
+
+.trigger-content .intro h1 {
+  margin: 20px 0 14px;
+  color: var(--ink);
+  font-size: clamp(42px, 7vw, 64px);
+  font-weight: 650;
+  letter-spacing: -3.2px;
+  line-height: 0.99;
+}
+
+.trigger-content .intro h1 span {
+  color: var(--green);
+  font-family: Georgia, serif;
+  font-size: 0.86em;
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: -2.6px;
+}
+
+.trigger-content .intro > p {
+  max-width: 430px;
+  margin: 20px auto 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.trigger-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.trigger-button {
+  display: flex;
+  min-height: 52px;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #dfe7d8;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--green);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: 0 8px 24px rgba(39, 57, 39, 0.05);
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+
+.trigger-button:not(:disabled):hover {
+  transform: translateY(-2px);
+  border-color: #b6cba3;
+  background: #f5f9f0;
+}
+
+.trigger-button:focus-visible {
+  outline: 3px solid #a7c77f;
+  outline-offset: 3px;
+}
+
+.trigger-button:disabled {
+  cursor: wait;
+  opacity: 0.68;
+}
+
+.trigger-result {
+  min-height: 180px;
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 18px 55px rgba(39, 57, 39, 0.07);
+}
+
+.trigger-empty {
+  display: grid;
+  min-height: 138px;
+  place-items: center;
+  color: #929b91;
+  font-size: 12px;
+  text-align: center;
+}
+
+.trigger-question {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  padding: 12px 15px;
+  border: 1px solid #e3eadc;
+  border-radius: 13px 13px 3px 13px;
+  background: #f0f5e9;
+}
+
+.trigger-page .trigger-content .trigger-question p {
+  color: #3e4c40;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.trigger-answer {
+  display: flex;
+  gap: 14px;
+  margin-top: 15px;
+  padding: 17px;
+  border: 1px solid #edf0e9;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.trigger-answer .response-icon {
+  flex: 0 0 32px;
+}
+
+.trigger-answer > div {
+  min-width: 0;
+}
+
+.trigger-answer h2 {
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.trigger-page .trigger-content .trigger-answer > div > p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.trigger-answer .answer-label {
+  margin: 5px 0 8px;
+}
+
+.trigger-answer .trigger-answer-copy {
+  color: #465248;
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+
+.trigger-loading .response-icon {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+.trigger-error {
+  border-color: #f0d7d1;
+  background: #fffaf8;
+}
+
+.trigger-error .response-icon {
+  background: #f9e9e5;
+  color: #a14a36;
+}
+
+@media (max-width: 540px) {
+  .trigger-content {
+    width: min(100% - 32px, 620px);
+    padding-top: 56px;
+  }
+
+  .trigger-content .intro h1 {
+    letter-spacing: -2.2px;
+  }
+
+  .trigger-content .intro h1 span {
+    letter-spacing: -1.8px;
+  }
+
+  .trigger-buttons {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .trigger-result {
+    padding: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger-page .spinner,
+  .trigger-page .trigger-loading .response-icon {
+    animation: none;
+  }
+
+  .trigger-page .trigger-button {
+    transition: none;
+  }
+}
