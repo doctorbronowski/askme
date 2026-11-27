@@ -1,0 +1,52 @@
+.provider-selector {
+  margin-bottom: 20px;
+}
+
+.provider-selector label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.provider-selector select {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #dfe7d8;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.provider-selector select:focus-visible {
+  outline: 3px solid #a7c77f;
+  outline-offset: 3px;
+}
+
+.provider-selector select:disabled {
+  opacity: 0.68;
+}
+
+.provider-details {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.provider-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.provider-details .provider-notice {
+  margin-top: 8px;
+  color: #675332;
+}
+
+.provider-notice a {
+  color: inherit;
+}

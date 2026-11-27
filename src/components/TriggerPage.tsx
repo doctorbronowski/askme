@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ProviderSelector, { type ProviderId } from './ProviderSelector.tsx'
 import './TriggerPage.css'
 
 const TRIGGER_QUESTIONS = [
@@ -17,6 +18,8 @@ function TriggerPage() {
   const [answer, setAnswer] = useState('')
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [provider, setProvider] = useState<ProviderId>('ollama')
+  const [answerProvider, setAnswerProvider] = useState<ProviderId>('ollama')
 
   async function askQuestion(question: string) {
     if (isLoading) {
@@ -27,6 +30,7 @@ function TriggerPage() {
     setAnswer('')
     setError('')
     setIsLoading(true)
+    setAnswerProvider(provider)
 
     try {
       const response = await fetch('/api/answer', {
@@ -34,7 +38,7 @@ function TriggerPage() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify({ question, provider }),
       })
 
       let result: AnswerResponse
@@ -93,8 +97,21 @@ function TriggerPage() {
             <br />
             <span>Get a little wiser.</span>
           </h1>
-          <p>Each button asks Ollama a fresh question. Choose one to get started.</p>
+          <p>Each button asks a fresh question. Choose a provider and a button to get started.</p>
         </div>
+
+        <ProviderSelector
+          value={provider}
+          disabled={isLoading}
+          onChange={(nextProvider) => {
+            if (nextProvider !== provider) {
+              setSelectedQuestion('')
+              setAnswer('')
+              setError('')
+              setProvider(nextProvider)
+            }
+          }}
+        />
 
         <fieldset className="trigger-buttons">
           <legend className="visually-hidden">Preset questions</legend>
@@ -140,8 +157,8 @@ function TriggerPage() {
                     ✳
                   </span>
                   <div>
-                    <h2>Asking Ollama...</h2>
-                    <p>The local model may take a moment to respond.</p>
+                    <h2>Asking {answerProvider}...</h2>
+                    <p>The model may take a moment to respond.</p>
                   </div>
                 </div>
               )}
@@ -162,7 +179,7 @@ function TriggerPage() {
                     ✳
                   </span>
                   <div>
-                    <span className="answer-label">OLLAMA’S ANSWER</span>
+                    <span className="answer-label">ANSWER FROM {answerProvider.toUpperCase()}</span>
                     <p className="trigger-answer-copy">{answer}</p>
                   </div>
                 </div>
@@ -176,7 +193,7 @@ function TriggerPage() {
         <span>Made for the endlessly curious.</span>
         <span className="local-badge">
           <span className="local-dot" aria-hidden="true" />
-          Running locally
+          App running locally
         </span>
       </footer>
     </main>

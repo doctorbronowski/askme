@@ -1,5 +1,6 @@
 import { createFAQApp } from './app.ts'
 import { OllamaProvider } from './ollamaProvider.ts'
+import { createProviders } from './providers.ts'
 
 const port = Number(process.env.API_PORT ?? 3001)
 const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '')
@@ -11,6 +12,7 @@ const app = createFAQApp({
   provider,
   providerName: 'ollama',
   model: ollamaModel,
+  providers: createProviders(provider, ollamaModel, process.env),
   async checkHealth() {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 3_000)
@@ -26,6 +28,6 @@ const app = createFAQApp({
   },
 })
 
-app.listen(port, () => {
-  console.log(`FAQ API listening on http://localhost:${port}`)
+app.listen(port, '127.0.0.1', () => {
+  console.log(`FAQ API listening on http://127.0.0.1:${port}`)
 })

@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { createFAQApp } from './app.ts'
 import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
+import { HostedProviderError } from './hostedProvider.ts'
+import type { ProviderEntry } from './providers.ts'
 
 describe('FAQ API', () => {
   let server: Server
@@ -12,6 +14,8 @@ describe('FAQ API', () => {
   let providerError = false
   let healthAvailable = true
   const calls: Array<{ question: string; history?: FAQMessage[] }> = []
+  const hostedCalls: string[] = []
+  let providers: ProviderEntry[]
 
   const provider: FAQAnswerProvider = {
     async generateAnswer(question, history) {
@@ -24,10 +28,53 @@ describe('FAQ API', () => {
   }
 
   before(async () => {
+    const hostedProvider = (id: string): FAQAnswerProvider => ({
+      async generateAnswer() {
+        hostedCalls.push(id)
+        if (providerError) {
+          throw new HostedProviderError(
+            'Provider rate limit reached. Please try again later.',
+            429,
+          )
+        }
+        return `${id} answer`
+      },
+    })
+    providers = [
+      {
+        id: 'ollama',
+        name: 'Ollama',
+        model: 'test-model',
+        local: true,
+        provider,
+      },
+      {
+        id: 'groq',
+        name: 'Groq',
+        model: 'groq-model',
+        local: false,
+        provider: hostedProvider('groq'),
+      },
+      {
+        id: 'openrouter',
+        name: 'OpenRouter',
+        model: 'free-model',
+        local: false,
+        provider: hostedProvider('openrouter'),
+      },
+      {
+        id: 'gemini',
+        name: 'Gemini',
+        model: 'gemini-model',
+        local: false,
+        provider: hostedProvider('gemini'),
+      },
+    ]
     const app = createFAQApp({
       provider,
       providerName: 'test',
       model: 'test-model',
+      providers,
       async checkHealth() {
         if (!healthAvailable) {
           throw new Error('test health failure')
@@ -89,7 +136,9 @@ describe('FAQ API', () => {
       body: JSON.stringify({ question: '  ' }),
     })
     assert.equal(missingResponse.status, 400)
-    assert.deepEqual(await missingResponse.json(), { error: 'Question is required.' })
+    assert.deepEqual(await missingResponse.json(), {
+      error: 'Question is required.',
+    })
 
     const oversizedResponse = await fetch(`${baseUrl}/api/answer`, {
       method: 'POST',
@@ -136,7 +185,95 @@ describe('FAQ API', () => {
 
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), { answer: 'A test answer.' })
-    assert.deepEqual(calls.at(-1), { question: 'What about another?', history })
+    assert.deepEqual(calls.at(-1), {
+      question: 'What about another?',
+      history,
+    })
+  })
+
+  it('lists safe provider metadata and dispatches explicitly selected providers', async () => {
+    const metadata = await fetch(`${baseUrl}/api/providers`)
+    assert.deepEqual(await metadata.json(), {
+      providers: [
+        {
+          id: 'ollama',
+          name: 'Ollama',
+          model: 'test-model',
+          local: true,
+          configured: true,
+        },
+        {
+          id: 'groq',
+          name: 'Groq',
+          model: 'groq-model',
+          local: false,
+          configured: true,
+        },
+        {
+          id: 'openrouter',
+          name: 'OpenRouter',
+          model: 'free-model',
+          local: false,
+          configured: true,
+        },
+        {
+          id: 'gemini',
+          name: 'Gemini',
+          model: 'gemini-model',
+          local: false,
+          configured: true,
+        },
+      ],
+    })
+    for (const id of ['groq', 'openrouter', 'gemini']) {
+      const response = await fetch(`${baseUrl}/api/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'A question', provider: id }),
+      })
+      assert.equal(response.status, 200)
+      assert.deepEqual(await response.json(), { answer: `${id} answer` })
+    }
+    assert.deepEqual(hostedCalls, ['groq', 'openrouter', 'gemini'])
+  })
+
+  it('rejects unknown and unconfigured providers without calling one', async () => {
+    const gemini = providers.find((entry) => entry.id === 'gemini')
+    assert.ok(gemini)
+    const previousProvider = gemini.provider
+    gemini.provider = null
+    const startingCallCount = hostedCalls.length
+    try {
+      for (const id of ['unknown', null, { id: 'groq' }, 'gemini']) {
+        const response = await fetch(`${baseUrl}/api/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: 'A question', provider: id }),
+        })
+        assert.equal(response.status, id === 'gemini' ? 503 : 400)
+      }
+      assert.equal(hostedCalls.length, startingCallCount)
+    } finally {
+      gemini.provider = previousProvider
+    }
+  })
+
+  it('returns a safe, actionable hosted provider error', async (context) => {
+    providerError = true
+    context.mock.method(console, 'error', () => {})
+    try {
+      const response = await fetch(`${baseUrl}/api/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'A question', provider: 'groq' }),
+      })
+      assert.equal(response.status, 429)
+      assert.deepEqual(await response.json(), {
+        error: 'Provider rate limit reached. Please try again later.',
+      })
+    } finally {
+      providerError = false
+    }
   })
 
   it('returns a sanitized error when the provider fails', async (context) => {

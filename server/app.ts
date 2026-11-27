@@ -1,11 +1,14 @@
 import express, { type Request, type Response } from 'express'
 import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
+import { HostedProviderError } from './hostedProvider.ts'
+import type { ProviderEntry } from './providers.ts'
 
 interface FAQAppOptions {
   provider: FAQAnswerProvider
   providerName: string
   model: string
   checkHealth: () => Promise<boolean>
+  providers?: ProviderEntry[]
 }
 
 function isFAQMessageArray(value: unknown): value is FAQMessage[] {
@@ -25,10 +28,25 @@ function isFAQMessageArray(value: unknown): value is FAQMessage[] {
   )
 }
 
-export function createFAQApp({ provider, providerName, model, checkHealth }: FAQAppOptions) {
+export function createFAQApp({ provider, providerName, model, checkHealth, providers }: FAQAppOptions) {
   const app = express()
+  const registry: ProviderEntry[] = providers ?? [
+    { id: 'ollama', name: 'Ollama', model, local: true, provider },
+  ]
 
   app.use(express.json({ limit: '64kb' }))
+
+  app.get('/api/providers', (_request: Request, response: Response) => {
+    response.json({
+      providers: registry.map(({ id, name, model: providerModel, local, provider: adapter }) => ({
+        id,
+        name,
+        model: providerModel,
+        configured: adapter !== null,
+        local,
+      })),
+    })
+  })
 
   app.get('/api/health', async (_request: Request, response: Response) => {
     try {
@@ -50,6 +68,8 @@ export function createFAQApp({ provider, providerName, model, checkHealth }: FAQ
   app.post('/api/answer', async (request: Request, response: Response) => {
     const question = request.body?.question
     const history: unknown = request.body?.history
+    const requestedProvider: unknown =
+      request.body?.provider === undefined ? 'ollama' : request.body.provider
 
     if (typeof question !== 'string' || question.trim().length === 0) {
       response.status(400).json({
@@ -72,16 +92,29 @@ export function createFAQApp({ provider, providerName, model, checkHealth }: FAQ
       return
     }
 
+    const selected = registry.find((entry) => entry.id === requestedProvider)
+    if (!selected) {
+      response.status(400).json({ error: 'Unknown answer provider.' })
+      return
+    }
+
+    if (!selected.provider) {
+      response.status(503).json({
+        error: `${selected.name} is not configured for free-tier use. Check server settings.`,
+      })
+      return
+    }
+
     try {
-      const answer = await provider.generateAnswer(question.trim(), history)
+      const answer = await selected.provider.generateAnswer(question.trim(), history)
       response.json({ answer })
     } catch (error) {
-      console.error(
-        'Unable to generate FAQ answer:',
-        error instanceof Error ? error.message : error,
-      )
-      response.status(503).json({
-        error: 'The answer service is unavailable. Please try again.',
+      console.error(`Unable to generate FAQ answer with ${selected.id}.`)
+      response.status(error instanceof HostedProviderError ? error.status : 503).json({
+        error:
+          error instanceof HostedProviderError
+            ? error.message
+            : 'The answer service is unavailable. Please try again.',
       })
     }
   })

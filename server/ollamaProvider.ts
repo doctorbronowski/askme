@@ -1,4 +1,4 @@
-import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
+import { FAQ_SYSTEM_PROMPT, type FAQAnswerProvider, type FAQMessage } from './faqProvider.ts'
 
 interface OllamaChatResponse {
   message?: {
@@ -37,8 +37,7 @@ export class OllamaProvider implements FAQAnswerProvider {
           messages: [
             {
               role: 'system',
-              content:
-                'You answer questions clearly and concisely. If you are unsure, say so. Do not claim to access information that is not available.',
+              content: FAQ_SYSTEM_PROMPT,
             },
             ...history.map((message) => ({
               role: message.role,

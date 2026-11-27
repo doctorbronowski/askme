@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
+import ProviderSelector, { type ProviderId } from './components/ProviderSelector.tsx'
 import TriggerPage from './components/TriggerPage.tsx'
 import './App.css'
 
@@ -32,6 +33,7 @@ function AskAwayApp() {
   const [conversation, setConversation] = useState<FAQTurn[]>([])
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [provider, setProvider] = useState<ProviderId>('ollama')
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -56,7 +58,7 @@ function AskAwayApp() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ question: trimmedQuestion, history }),
+        body: JSON.stringify({ question: trimmedQuestion, history, provider }),
       })
       const result = (await response.json()) as AnswerResponse
 
@@ -122,6 +124,21 @@ function AskAwayApp() {
         </div>
 
         <form className="question-card" onSubmit={handleSubmit}>
+          <ProviderSelector
+            value={provider}
+            disabled={isLoading}
+            onChange={(nextProvider) => {
+              if (
+                conversation.length > 0 &&
+                !window.confirm('Changing providers will clear this conversation. Continue?')
+              ) {
+                return
+              }
+              setConversation([])
+              setError('')
+              setProvider(nextProvider)
+            }}
+          />
           <label htmlFor="question">
             {conversation.length > 0 ? 'What would you like to ask next?' : 'What’s on your mind?'}
           </label>
@@ -192,7 +209,7 @@ function AskAwayApp() {
             </span>
             <div>
               <h2>Putting a thought together...</h2>
-              <p>This can take a little while when the local model is warming up.</p>
+              <p>This can take a little while while the model responds.</p>
             </div>
           </div>
         )}
@@ -263,7 +280,7 @@ function AskAwayApp() {
         <span>Made for the endlessly curious.</span>
         <span className="local-badge">
           <span className="local-dot" aria-hidden="true" />
-          Running locally
+          App running locally
         </span>
       </footer>
     </main>
@@ -294,7 +311,7 @@ function Dashboard() {
           <span>curious ideas.</span>
         </h1>
         <p className="dashboard-description">
-          Small experiments, powered by AI running right here on your machine.
+          Small experiments, powered by local or hosted AI.
         </p>
 
         <section className="project-list" aria-label="Projects">
@@ -327,7 +344,7 @@ function Dashboard() {
               </span>
               <span className="project-title">Trigger</span>
               <span className="project-description">
-                Choose a button to ask a preset question and get a fresh answer from Ollama.
+                Choose a button to ask a preset question and get a fresh answer.
               </span>
             </span>
             <span className="project-arrow" aria-hidden="true">
@@ -345,7 +362,7 @@ function Dashboard() {
         <span>Made for the endlessly curious.</span>
         <span className="local-badge">
           <span className="local-dot" aria-hidden="true" />
-          Running locally
+          App running locally
         </span>
       </footer>
     </main>
