@@ -172,6 +172,34 @@ describe('FAQ API', () => {
     }
   })
 
+  it('returns JSON errors for malformed and oversized request bodies', async () => {
+    for (const [body, status, error] of [
+      ['{', 400, 'Invalid JSON body.'],
+      [JSON.stringify({ question: 'a'.repeat(262_144) }), 413, 'Request body is too large.'],
+    ] as const) {
+      const response = await fetch(`${baseUrl}/api/answer`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      })
+      assert.equal(response.status, status)
+      assert.match(response.headers.get('content-type') ?? '', /application\/json/)
+      assert.deepEqual(await response.json(), { error })
+    }
+  })
+
+  it('accepts a valid conversation whose JSON encoding exceeds the old body limit', async () => {
+    const history = Array.from({ length: 10 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: '\\'.repeat(4_000),
+    }))
+    const response = await fetch(`${baseUrl}/api/answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Test', history }),
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { answer: 'A test answer.' })
+  })
+
   it('passes validated question and conversation context to the provider', async () => {
     const history: FAQMessage[] = [
       { role: 'user', content: 'Name a planet.' },

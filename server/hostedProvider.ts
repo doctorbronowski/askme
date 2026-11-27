@@ -2,6 +2,7 @@ import {
   FAQ_SYSTEM_PROMPT,
   type FAQAnswerProvider,
   type FAQMessage,
+  type KnowledgeContext,
 } from './faqProvider.ts'
 
 export class HostedProviderError extends Error {
@@ -30,7 +31,11 @@ export class HostedProvider implements FAQAnswerProvider {
   async generateAnswer(
     question: string,
     history: FAQMessage[] = [],
+    knowledge?: KnowledgeContext,
   ): Promise<string> {
+    if (knowledge !== undefined) {
+      throw new HostedProviderError('Knowledge answers are available only with local Ollama.', 400)
+    }
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
 

@@ -21,6 +21,21 @@ const env = {
 }
 
 describe('hosted providers', () => {
+  it('refuses knowledge context before making a hosted request', async () => {
+    const originalFetch = globalThis.fetch
+    let called = false
+    globalThis.fetch = async () => {
+      called = true
+      throw new Error('must not fetch')
+    }
+    try {
+      const provider = new HostedProvider('https://example.test', 'test-key', 'model', 100)
+      await assert.rejects(provider.generateAnswer('Question', [], { sources: [{ id: 'S1', text: 'private' }] }), /only with local Ollama/)
+      assert.equal(called, false)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
   it('uses the correct endpoint, authorization, model, and conversation for each provider', async () => {
     const originalFetch = globalThis.fetch
     const requests: Array<{ url: string; init?: RequestInit }> = []

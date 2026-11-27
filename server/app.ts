@@ -1,7 +1,13 @@
 import express, { type Request, type Response } from 'express'
 import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
 import { HostedProviderError } from './hostedProvider.ts'
+import { createKnowledgeRouter, isLocalRequest, jsonBodyError } from './knowledgeRouter.ts'
+import { KnowledgeError } from './knowledgeService.ts'
+import { awaitWithAbort } from './knowledgeTimeouts.ts'
+import { OllamaKnowledgeTimeoutError } from './ollamaProvider.ts'
+import { localOllamaUrl } from './ollamaUrl.ts'
 import type { ProviderEntry } from './providers.ts'
+import { createRetrievalService } from './retrievalService.ts'
 
 interface FAQAppOptions {
   provider: FAQAnswerProvider
@@ -9,6 +15,8 @@ interface FAQAppOptions {
   model: string
   checkHealth: () => Promise<boolean>
   providers?: ProviderEntry[]
+  retriever?: ReturnType<typeof createRetrievalService>
+  knowledgeRequestTimeoutMs?: number
 }
 
 function isFAQMessageArray(value: unknown): value is FAQMessage[] {
@@ -28,13 +36,17 @@ function isFAQMessageArray(value: unknown): value is FAQMessage[] {
   )
 }
 
-export function createFAQApp({ provider, providerName, model, checkHealth, providers }: FAQAppOptions) {
+export function createFAQApp({ provider, providerName, model, checkHealth, providers, retriever, knowledgeRequestTimeoutMs = 75_000 }: FAQAppOptions) {
+  if (!Number.isSafeInteger(knowledgeRequestTimeoutMs) || knowledgeRequestTimeoutMs <= 0 || knowledgeRequestTimeoutMs > 2_147_483_647) {
+    throw new Error('Knowledge request timeout must be a positive integer in milliseconds.')
+  }
   const app = express()
   const registry: ProviderEntry[] = providers ?? [
     { id: 'ollama', name: 'Ollama', model, local: true, provider },
   ]
 
-  app.use(express.json({ limit: '64kb' }))
+  app.use('/api/knowledge', createKnowledgeRouter())
+  app.use(express.json({ limit: '256kb' }), jsonBodyError)
 
   app.get('/api/providers', (_request: Request, response: Response) => {
     response.json({
@@ -68,6 +80,7 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
   app.post('/api/answer', async (request: Request, response: Response) => {
     const question = request.body?.question
     const history: unknown = request.body?.history
+    const useKnowledge: unknown = request.body?.useKnowledge
     const requestedProvider: unknown =
       request.body?.provider === undefined ? 'ollama' : request.body.provider
 
@@ -92,9 +105,24 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
       return
     }
 
+    if (useKnowledge !== undefined && typeof useKnowledge !== 'boolean') {
+      response.status(400).json({ error: 'useKnowledge must be a boolean.' })
+      return
+    }
+
     const selected = registry.find((entry) => entry.id === requestedProvider)
     if (!selected) {
       response.status(400).json({ error: 'Unknown answer provider.' })
+      return
+    }
+
+    if (useKnowledge && (selected.id !== 'ollama' || !selected.local)) {
+      response.status(400).json({ error: 'Knowledge answers are available only with local Ollama.' })
+      return
+    }
+
+    if (useKnowledge && (!isLocalRequest(request) || request.get('x-hypori-request') !== '1' || !request.is('application/json'))) {
+      response.status(403).json({ error: 'Knowledge requests must originate from this local application.' })
       return
     }
 
@@ -102,6 +130,82 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
       response.status(503).json({
         error: `${selected.name} is not configured for free-tier use. Check server settings.`,
       })
+      return
+    }
+
+    if (useKnowledge) {
+      let baseUrl: string
+      try {
+        baseUrl = localOllamaUrl(process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
+      } catch {
+        response.status(503).json({ error: 'Knowledge answers require Ollama on the local loopback interface.' })
+        return
+      }
+
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), knowledgeRequestTimeoutMs)
+      try {
+        let retrieved: Awaited<ReturnType<ReturnType<typeof createRetrievalService>['retrieve']>>
+        try {
+          retriever ??= createRetrievalService({ baseUrl })
+          retrieved = await awaitWithAbort(retriever.retrieve(question.trim(), controller.signal), controller.signal)
+        } catch (error) {
+          if (controller.signal.aborted) {
+            console.error('Knowledge request timed out during retrieval.')
+            response.status(504).json({ error: 'The knowledge request timed out while searching the collection.' })
+          } else {
+            console.error('Knowledge retrieval failed.')
+            response.status(error instanceof KnowledgeError ? error.status : 503).json({
+              error: error instanceof KnowledgeError
+                ? error.message
+                : 'Could not search the knowledge collection. Check MySQL and the local embedding model.',
+            })
+          }
+          return
+        }
+        if (retrieved.status !== 'ok') {
+          response.json({
+            answer: retrieved.status === 'empty_collection'
+              ? 'The knowledge collection is empty. Add an article before asking with knowledge.'
+              : 'I could not find relevant information in the knowledge collection for this question.',
+            status: 'insufficient',
+            sources: [],
+          })
+          return
+        }
+        if (retrieved.matches.length === 0) {
+          console.error('Knowledge retrieval returned no sources for an answered result.')
+          response.status(503).json({ error: 'Could not search the knowledge collection. Please try again.' })
+          return
+        }
+
+        const sources = retrieved.matches.map((match, index) => ({
+          id: `S${index + 1}`,
+          documentId: match.documentId,
+          chunkId: match.chunkId,
+          title: match.title,
+          sourceUrl: match.sourceUrl,
+          publishedAt: match.publishedAt,
+          excerpt: match.content,
+          truncated: match.truncated,
+        }))
+        try {
+          const answer = await awaitWithAbort(selected.provider.generateAnswer(question.trim(), history, {
+            sources: sources.map(({ id, excerpt }) => ({ id, text: excerpt })),
+          }, { signal: controller.signal }), controller.signal)
+          response.json({ answer, status: 'answered', sources })
+        } catch (error) {
+          if (controller.signal.aborted || error instanceof OllamaKnowledgeTimeoutError) {
+            console.error('Local knowledge answer generation timed out.')
+            response.status(504).json({ error: 'The local knowledge answer timed out. Try a more specific question.' })
+          } else {
+            console.error('Local knowledge answer generation failed.')
+            response.status(503).json({ error: 'Could not generate a knowledge answer. Check that local Ollama is running.' })
+          }
+        }
+      } finally {
+        clearTimeout(timeout)
+      }
       return
     }
 
