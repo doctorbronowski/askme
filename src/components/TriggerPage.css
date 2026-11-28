@@ -18,38 +18,7 @@
 .trigger-content {
   width: min(100% - 40px, 620px);
   margin: 0 auto;
-  padding: clamp(54px, 9vh, 100px) 0 64px;
-}
-
-.trigger-content .intro {
-  margin-bottom: 34px;
-  text-align: center;
-}
-
-.trigger-content .intro h1 {
-  margin: 20px 0 14px;
-  color: var(--ink);
-  font-size: clamp(42px, 7vw, 64px);
-  font-weight: 650;
-  letter-spacing: -3.2px;
-  line-height: 0.99;
-}
-
-.trigger-content .intro h1 span {
-  color: var(--green);
-  font-family: Georgia, serif;
-  font-size: 0.86em;
-  font-style: italic;
-  font-weight: 500;
-  letter-spacing: -2.6px;
-}
-
-.trigger-content .intro > p {
-  max-width: 430px;
-  margin: 20px auto 0;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.7;
+  padding: 48px 0 64px;
 }
 
 .trigger-buttons {
@@ -203,15 +172,7 @@
 @media (max-width: 540px) {
   .trigger-content {
     width: min(100% - 32px, 620px);
-    padding-top: 56px;
-  }
-
-  .trigger-content .intro h1 {
-    letter-spacing: -2.2px;
-  }
-
-  .trigger-content .intro h1 span {
-    letter-spacing: -1.8px;
+    padding-top: 32px;
   }
 
   .trigger-buttons {
