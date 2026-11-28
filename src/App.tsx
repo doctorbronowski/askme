@@ -1,16 +1,12 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { apiUrl, appPath, currentRoute } from './api.ts'
 import ProviderSelector, { type ProviderId } from './components/ProviderSelector.tsx'
+import SiteNav from './components/SiteNav.tsx'
 import TriggerPage from './components/TriggerPage.tsx'
 import './App.css'
 
 const MAX_QUESTION_LENGTH = 500
 const MAX_CONTEXT_MESSAGES = 10
-const EXAMPLE_QUESTIONS = [
-  'What is the difference between weather and climate?',
-  'How does a password manager work?',
-  'Why is the sky blue?',
-]
-
 interface AnswerResponse {
   answer?: unknown
   error?: unknown
@@ -53,7 +49,7 @@ function AskAwayApp() {
           { role: 'user', content: turn.question },
           { role: 'assistant', content: turn.answer },
         ])
-      const response = await fetch('/api/answer', {
+      const response = await fetch(apiUrl('answer'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -96,33 +92,8 @@ function AskAwayApp() {
 
   return (
     <main className="faq-page">
-      <header className="site-header">
-        <a className="brand" href="/" aria-label="Curio home">
-          <span className="brand-mark" aria-hidden="true">
-            ?
-          </span>
-          <span>curio</span>
-        </a>
-        <span className="header-note">A little curiosity goes a long way</span>
-      </header>
-
-      <section className="faq-content" aria-labelledby="page-title">
-        <div className="intro">
-          <span className="eyebrow">
-            <span className="eyebrow-dot" aria-hidden="true" />
-            YOUR AI QUESTION DESK
-          </span>
-          <h1 id="page-title">
-            Ask away.
-            <br />
-            <span>We’re all ears.</span>
-          </h1>
-          <p>
-            Big question, small question, question you just thought of in the
-            shower. Type it in and let’s figure it out.
-          </p>
-        </div>
-
+      <SiteNav current="ask" />
+      <section className="faq-content" aria-label="Ask Me">
         <form className="question-card" onSubmit={handleSubmit}>
           <ProviderSelector
             value={provider}
@@ -184,105 +155,85 @@ function AskAwayApp() {
           </button>
         </form>
 
-        {conversation.length === 0 && !error && !isLoading && (
-          <div className="suggestions">
-            <p>Need a place to start?</p>
-            <div className="suggestion-list">
-              {EXAMPLE_QUESTIONS.map((example) => (
-                <button
-                  className="suggestion"
-                  key={example}
-                  type="button"
-                  onClick={() => setQuestion(example)}
-                >
-                  {example}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {isLoading && (
-          <div className="response-card loading-card" role="status" aria-live="polite">
-            <span className="response-icon" aria-hidden="true">
-              ✳
-            </span>
-            <div>
-              <h2>Putting a thought together...</h2>
-              <p>This can take a little while while the model responds.</p>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="response-card error-card" role="alert">
-            <span className="response-icon" aria-hidden="true">
-              !
-            </span>
-            <div>
-              <h2>We hit a snag</h2>
-              <p>{error}</p>
-            </div>
-          </div>
-        )}
-
-        {conversation.length > 0 && (
-          <section className="conversation" aria-label="Conversation">
-            <div className="conversation-header">
-              <span>
-                Conversation <span className="turn-count">{conversation.length}</span>
+        <div className="results-column">
+          {isLoading && (
+            <div className="response-card loading-card" role="status" aria-live="polite">
+              <span className="response-icon" aria-hidden="true">
+                ✳
               </span>
-              <button
-                className="clear-button"
-                type="button"
-                onClick={() => {
-                  setConversation([])
-                  setQuestion('')
-                  setError('')
-                }}
-                disabled={isLoading}
-              >
-                Clear conversation
-              </button>
-            </div>
-            {conversation.map((turn, index) => (
-              <div className="conversation-turn" key={turn.id}>
-                <div className="user-question">
-                  <span className="user-label">YOU ASKED</span>
-                  <p>{turn.question}</p>
-                </div>
-                <section
-                  className="response-card answer-card"
-                  aria-labelledby={`answer-title-${index}`}
-                >
-                  <div className="answer-heading">
-                    <span className="response-icon" aria-hidden="true">
-                      ✳
-                    </span>
-                    <div>
-                      <span className="answer-label">YOUR ANSWER</span>
-                      <h2 id={`answer-title-${index}`}>Here’s what we found</h2>
-                    </div>
-                  </div>
-                  <p className="answer-copy">{turn.answer}</p>
-                  <p className="answer-disclaimer">
-                    AI can make mistakes. For important topics, double-check with a trusted
-                    source.
-                  </p>
-                </section>
+              <div>
+                <h2>Putting a thought together...</h2>
+                <p>This can take a little while while the model responds.</p>
               </div>
-            ))}
-          </section>
-        )}
+            </div>
+          )}
+
+          {error && (
+            <div className="response-card error-card" role="alert">
+              <span className="response-icon" aria-hidden="true">
+                !
+              </span>
+              <div>
+                <h2>We hit a snag</h2>
+                <p>{error}</p>
+              </div>
+            </div>
+          )}
+
+          {conversation.length > 0 && (
+            <section className="conversation" aria-label="Conversation">
+              <div className="conversation-header">
+                <span>
+                  Conversation <span className="turn-count">{conversation.length}</span>
+                </span>
+                <button
+                  className="clear-button"
+                  type="button"
+                  onClick={() => {
+                    setConversation([])
+                    setQuestion('')
+                    setError('')
+                  }}
+                  disabled={isLoading}
+                >
+                  Clear conversation
+                </button>
+              </div>
+              {[...conversation].reverse().map((turn) => (
+                <div className="conversation-turn" key={turn.id}>
+                  <div className="user-question">
+                    <span className="user-label">YOU ASKED</span>
+                    <p>{turn.question}</p>
+                  </div>
+                  <section
+                    className="response-card answer-card"
+                    aria-labelledby={`answer-title-${turn.id}`}
+                  >
+                    <div className="answer-heading">
+                      <span className="response-icon" aria-hidden="true">
+                        ✳
+                      </span>
+                      <div>
+                        <span className="answer-label">YOUR ANSWER</span>
+                        <h2 id={`answer-title-${turn.id}`}>Here’s what we found</h2>
+                      </div>
+                    </div>
+                    <p className="answer-copy">{turn.answer}</p>
+                    <p className="answer-disclaimer">
+                      AI can make mistakes. For important topics, double-check with a trusted
+                      source.
+                    </p>
+                  </section>
+                </div>
+              ))}
+            </section>
+          )}
+          {conversation.length === 0 && !isLoading && !error && (
+            <div className="results-empty">Your answers will appear here.</div>
+          )}
+        </div>
       </section>
 
-      <footer className="site-footer">
-        <span>Made for the endlessly curious.</span>
-        <span className="local-badge">
-          <span className="local-dot" aria-hidden="true" />
-          App running locally
-        </span>
-      </footer>
     </main>
   )
 }
@@ -290,32 +241,10 @@ function AskAwayApp() {
 function Dashboard() {
   return (
     <main className="dashboard-page">
-      <header className="dashboard-header">
-        <a className="brand" href="/" aria-label="Curio dashboard">
-          <span className="brand-mark" aria-hidden="true">
-            ?
-          </span>
-          <span>curio</span>
-        </a>
-        <span className="header-note">Your local AI playground</span>
-      </header>
-
-      <section className="dashboard-content" aria-labelledby="dashboard-title">
-        <span className="eyebrow">
-          <span className="eyebrow-dot" aria-hidden="true" />
-          LOCAL AI PROJECTS
-        </span>
-        <h1 id="dashboard-title">
-          A space for
-          <br />
-          <span>curious ideas.</span>
-        </h1>
-        <p className="dashboard-description">
-          Small experiments, powered by local or hosted AI.
-        </p>
-
+      <SiteNav />
+      <section className="dashboard-content" aria-label="Projects">
         <section className="project-list" aria-label="Projects">
-          <a className="project-card" href="/askaway">
+          <a className="project-card" href={appPath('askaway')}>
             <span className="project-icon" aria-hidden="true">
               ?
             </span>
@@ -324,7 +253,7 @@ function Dashboard() {
                 <span className="local-dot" aria-hidden="true" />
                 READY TO EXPLORE
               </span>
-              <span className="project-title">Ask Away</span>
+              <span className="project-title">Ask Me</span>
               <span className="project-description">
                 Ask a question, get an answer, and follow the conversation wherever it goes.
               </span>
@@ -333,7 +262,7 @@ function Dashboard() {
               ↗
             </span>
           </a>
-          <a className="project-card" href="/trigger">
+          <a className="project-card" href={appPath('trigger')}>
             <span className="project-icon trigger-project-icon" aria-hidden="true">
               ↗
             </span>
@@ -353,24 +282,13 @@ function Dashboard() {
           </a>
         </section>
 
-        <p className="dashboard-footnote">
-          More local AI projects can find a home here soon.
-        </p>
       </section>
-
-      <footer className="site-footer">
-        <span>Made for the endlessly curious.</span>
-        <span className="local-badge">
-          <span className="local-dot" aria-hidden="true" />
-          App running locally
-        </span>
-      </footer>
     </main>
   )
 }
 
 function App() {
-  const path = window.location.pathname.replace(/\/+$/, '') || '/'
+  const path = currentRoute()
 
   if (path === '/askaway') {
     return <AskAwayApp />

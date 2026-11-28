@@ -1,4 +1,6 @@
+import path from 'node:path'
 import express, { type Request, type Response } from 'express'
+import { rateLimit } from 'express-rate-limit'
 import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
 import { HostedProviderError } from './hostedProvider.ts'
 import type { ProviderEntry } from './providers.ts'
@@ -9,6 +11,11 @@ interface FAQAppOptions {
   model: string
   checkHealth: () => Promise<boolean>
   providers?: ProviderEntry[]
+  release?: string
+  basePath?: string
+  staticDirectory?: string
+  trustProxy?: boolean
+  answerRateLimit?: { windowMs: number; limit: number }
 }
 
 function isFAQMessageArray(value: unknown): value is FAQMessage[] {
@@ -28,15 +35,32 @@ function isFAQMessageArray(value: unknown): value is FAQMessage[] {
   )
 }
 
-export function createFAQApp({ provider, providerName, model, checkHealth, providers }: FAQAppOptions) {
+export function createFAQApp({
+  provider,
+  providerName,
+  model,
+  checkHealth,
+  providers,
+  release,
+  basePath = '',
+  staticDirectory,
+  trustProxy = false,
+  answerRateLimit,
+}: FAQAppOptions) {
   const app = express()
+  const router = express.Router()
+  if (trustProxy) app.set('trust proxy', 1)
   const registry: ProviderEntry[] = providers ?? [
     { id: 'ollama', name: 'Ollama', model, local: true, provider },
   ]
 
-  app.use(express.json({ limit: '64kb' }))
+  router.use(express.json({ limit: '64kb' }))
 
-  app.get('/api/providers', (_request: Request, response: Response) => {
+  router.get('/api/release', (_request: Request, response: Response) => {
+    response.json({ release: release ?? null })
+  })
+
+  router.get('/api/providers', (_request: Request, response: Response) => {
     response.json({
       providers: registry.map(({ id, name, model: providerModel, local, provider: adapter }) => ({
         id,
@@ -48,7 +72,7 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
     })
   })
 
-  app.get('/api/health', async (_request: Request, response: Response) => {
+  router.get('/api/health', async (_request: Request, response: Response) => {
     try {
       const available = await checkHealth()
       response.status(available ? 200 : 503).json({
@@ -65,7 +89,19 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
     }
   })
 
-  app.post('/api/answer', async (request: Request, response: Response) => {
+  if (answerRateLimit) {
+    router.use(
+      '/api/answer',
+      rateLimit({
+        ...answerRateLimit,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { error: 'Too many questions. Please wait a moment and try again.' },
+      }),
+    )
+  }
+
+  router.post('/api/answer', async (request: Request, response: Response) => {
     const question = request.body?.question
     const history: unknown = request.body?.history
     const requestedProvider: unknown =
@@ -118,6 +154,22 @@ export function createFAQApp({ provider, providerName, model, checkHealth, provi
       })
     }
   })
+
+  if (staticDirectory) {
+    router.use(express.static(staticDirectory, { index: false }))
+    router.get('/{*path}', (request: Request, response: Response, next) => {
+      const apiPath = request.originalUrl.split('?')[0]
+      if ([`${basePath}/api`, '/api'].some((prefix) => apiPath === prefix || apiPath.startsWith(`${prefix}/`))) {
+        next()
+        return
+      }
+      response.sendFile(path.join(staticDirectory, 'index.html'))
+    })
+  }
+
+  // Serve under the base path, and also at the root in case the host strips the prefix.
+  if (basePath) app.use(basePath, router)
+  app.use(router)
 
   return app
 }

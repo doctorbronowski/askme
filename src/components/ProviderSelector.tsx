@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { apiUrl } from '../api.ts'
 import './ProviderSelector.css'
 
 export type ProviderId = 'ollama' | 'groq' | 'openrouter' | 'gemini'
@@ -52,13 +53,17 @@ function ProviderSelector({ value, onChange, disabled }: ProviderSelectorProps) 
   const [providers, setProviders] = useState<Provider[]>(FALLBACK_PROVIDERS)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const valueRef = useRef(value)
+  const onChangeRef = useRef(onChange)
+  valueRef.current = value
+  onChangeRef.current = onChange
 
   useEffect(() => {
     const controller = new AbortController()
 
     async function loadProviders() {
       try {
-        const response = await fetch('/api/providers', { signal: controller.signal })
+        const response = await fetch(apiUrl('providers'), { signal: controller.signal })
         if (!response.ok) throw new Error('Provider list unavailable')
         const body: unknown = await response.json()
         if (
@@ -66,14 +71,17 @@ function ProviderSelector({ value, onChange, disabled }: ProviderSelectorProps) 
           body === null ||
           !('providers' in body) ||
           !Array.isArray(body.providers) ||
-          body.providers.length !== FALLBACK_PROVIDERS.length ||
+          body.providers.length === 0 ||
           !body.providers.every(isProvider) ||
           new Set(body.providers.map((provider: Provider) => provider.id)).size !==
-            FALLBACK_PROVIDERS.length
+            body.providers.length
         ) {
           throw new Error('Invalid provider list')
         }
         setProviders(body.providers)
+        const current = body.providers.find((provider: Provider) => provider.id === valueRef.current)
+        const fallback = body.providers.find((provider: Provider) => provider.configured)
+        if (!current?.configured && fallback) onChangeRef.current(fallback.id)
       } catch {
         if (!controller.signal.aborted) {
           setError('Could not load providers. Only Ollama can be selected; check the app and reload.')

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { createFAQApp } from './app.ts'
+
+describe('production hosting options', () => {
+  let server: Server
+  let baseUrl: string
+  let directory: string
+
+  before(async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'askme-static-'))
+    await writeFile(path.join(directory, 'index.html'), '<main>app shell</main>')
+    await writeFile(path.join(directory, 'asset.js'), 'console.log(1)')
+
+    const app = createFAQApp({
+      provider: { generateAnswer: async () => 'answer' },
+      providerName: 'hosted',
+      model: 'hosted',
+      providers: [
+        {
+          id: 'groq',
+          name: 'Groq',
+          model: 'm',
+          local: false,
+          provider: { generateAnswer: async () => 'hosted answer' },
+        },
+      ],
+      checkHealth: async () => true,
+      basePath: '/askme',
+      release: 'a'.repeat(40),
+      staticDirectory: directory,
+      answerRateLimit: { windowMs: 60_000, limit: 2 },
+    })
+    server = app.listen(0, '127.0.0.1')
+    await new Promise<void>((resolve) => server.once('listening', resolve))
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()))
+    })
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  it('serves the API with or without the base path prefix', async () => {
+    for (const prefix of ['/askme', '']) {
+      const response = await fetch(`${baseUrl}${prefix}/api/providers`)
+      assert.equal(response.status, 200)
+    }
+  })
+
+  it('reports the release identifier', async () => {
+    const response = await fetch(`${baseUrl}/askme/api/release`)
+    assert.deepEqual(await response.json(), { release: 'a'.repeat(40) })
+  })
+
+  it('serves assets and falls back to index.html for app routes', async () => {
+    assert.equal(await (await fetch(`${baseUrl}/askme/asset.js`)).text(), 'console.log(1)')
+    const route = await fetch(`${baseUrl}/askme/trigger`)
+    assert.equal(route.status, 200)
+    assert.match(await route.text(), /app shell/)
+  })
+
+  it('does not return the app shell for unknown API paths', async () => {
+    const response = await fetch(`${baseUrl}/askme/api/missing`)
+    assert.equal(response.status, 404)
+  })
+
+  it('rate limits answer requests', async () => {
+    const ask = () =>
+      fetch(`${baseUrl}/askme/api/answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: 'Hi', provider: 'groq' }),
+      })
+    assert.equal((await ask()).status, 200)
+    assert.equal((await ask()).status, 200)
+    const limited = await ask()
+    assert.equal(limited.status, 429)
+    assert.match(((await limited.json()) as { error: string }).error, /Too many/)
+  })
+})

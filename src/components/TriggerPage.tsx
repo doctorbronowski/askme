@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { apiUrl } from '../api.ts'
 import ProviderSelector, { type ProviderId } from './ProviderSelector.tsx'
+import SiteNav from './SiteNav.tsx'
 import './TriggerPage.css'
 
 const TRIGGER_QUESTIONS = [
@@ -33,7 +35,7 @@ function TriggerPage() {
     setAnswerProvider(provider)
 
     try {
-      const response = await fetch('/api/answer', {
+      const response = await fetch(apiUrl('answer'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -76,30 +78,8 @@ function TriggerPage() {
 
   return (
     <main className="trigger-page">
-      <header className="site-header">
-        <a className="brand" href="/" aria-label="Curio home">
-          <span className="brand-mark" aria-hidden="true">
-            ?
-          </span>
-          <span>curio</span>
-        </a>
-        <span className="header-note">A little curiosity goes a long way</span>
-      </header>
-
-      <section className="trigger-content" aria-labelledby="trigger-title">
-        <div className="intro">
-          <span className="eyebrow">
-            <span className="eyebrow-dot" aria-hidden="true" />
-            A ONE-CLICK QUESTION DEMO
-          </span>
-          <h1 id="trigger-title">
-            Press a button.
-            <br />
-            <span>Get a little wiser.</span>
-          </h1>
-          <p>Each button asks a fresh question. Choose a provider and a button to get started.</p>
-        </div>
-
+      <SiteNav current="trigger" />
+      <section className="trigger-content" aria-label="Trigger">
         <ProviderSelector
           value={provider}
           disabled={isLoading}
@@ -189,13 +169,6 @@ function TriggerPage() {
         </section>
       </section>
 
-      <footer className="site-footer">
-        <span>Made for the endlessly curious.</span>
-        <span className="local-badge">
-          <span className="local-dot" aria-hidden="true" />
-          App running locally
-        </span>
-      </footer>
     </main>
   )
 }
