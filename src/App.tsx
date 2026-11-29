@@ -241,7 +241,7 @@ function AskAwayApp() {
 function Dashboard() {
   return (
     <main className="dashboard-page">
-      <SiteNav />
+      <SiteNav current="home" />
       <section className="dashboard-content" aria-label="Projects">
         <section className="project-list" aria-label="Projects">
           <a className="project-card" href={appPath('askaway')}>

@@ -144,6 +144,27 @@
   height: 60px;
 }
 
+.site-logo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #355d3d;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+}
+
+.site-logo-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--green);
+  color: #fff;
+}
+
 .site-nav a {
   display: flex;
   align-items: center;
@@ -517,6 +538,10 @@
 
   .site-header {
     padding: 0 20px;
+  }
+
+  .site-nav {
+    gap: 12px;
   }
 
   .faq-content {
