@@ -34,9 +34,8 @@ class DeploymentTests(unittest.TestCase):
         self.root = base / "askme"
         self.root.mkdir()
         self.state = base / "state"
-        self.modules = base / "modules"
+        self.modules = self.root / "node_modules"
         self.modules.mkdir()
-        (self.root / "node_modules").symlink_to(self.modules)
         self.installer = self.root / "scripts" / "install-production.sh"
         self.installer.parent.mkdir()
         self.installer.write_text("#!/bin/sh\n")
@@ -64,8 +63,7 @@ class DeploymentTests(unittest.TestCase):
         self.old_manifest = sorted(REMOTE.REQUIRED | {"server/deleted.ts", "dist/assets/old.js"})
         (self.state / "manifest.json").write_text(json.dumps(self.old_manifest))
         patches = mock.patch.multiple(
-            REMOTE, ROOT=self.root, STATE=self.state, INSTALLER=self.installer,
-            NODE_MODULES=self.modules
+            REMOTE, ROOT=self.root, STATE=self.state, INSTALLER=self.installer
         )
         patches.start()
         self.addCleanup(patches.stop)
@@ -138,6 +136,24 @@ class DeploymentTests(unittest.TestCase):
     def test_runs_verified_installer(self):
         self.installer.write_text("#!/bin/sh\nexit 0\n")
         REMOTE.install(REMOTE.digest(self.installer))
+
+    def test_refuses_symlinked_node_modules_before_changing_files(self):
+        self.modules.rmdir()
+        self.modules.symlink_to(self.root / "scripts")
+        with self.assertRaisesRegex(RuntimeError, "node_modules must be a regular directory"):
+            self.deploy()
+        self.assertEqual((self.root / "app.js").read_bytes(), b"old app.js")
+
+    def test_refuses_unsafe_node_modules_permissions(self):
+        self.modules.chmod(0o777)
+        with self.assertRaisesRegex(RuntimeError, "Unsafe node_modules"):
+            self.deploy()
+        self.assertEqual((self.root / "app.js").read_bytes(), b"old app.js")
+
+    def test_checks_node_modules_after_installer(self):
+        self.installer.write_text("#!/bin/sh\nchmod 777 node_modules\n")
+        with self.assertRaisesRegex(RuntimeError, "Unsafe node_modules"):
+            REMOTE.install(REMOTE.digest(self.installer))
 
     def test_refuses_symlinked_live_file(self):
         (self.root / "app.js").unlink()

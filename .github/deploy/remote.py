@@ -22,7 +22,6 @@ from pathlib import Path
 ROOT = Path("/home/hoffma12/askme")
 STATE = Path("/home/hoffma12/.askme-deploy")
 INSTALLER = ROOT / "scripts/install-production.sh"
-NODE_MODULES = Path("/home/hoffma12/nodevenv/askme/22/lib/node_modules")
 BASE_PATH = "/askme"
 ORIGINS = ("https://www.hoffmanits.com", "https://hoffmanits.com")
 REQUIRED = {
@@ -197,6 +196,15 @@ def restart():
     os.utime(str(restart_marker()), None)
 
 
+def verify_node_modules():
+    modules = ROOT / "node_modules"
+    if modules.is_symlink() or not modules.is_dir():
+        fail("The application node_modules must be a regular directory")
+    info = modules.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        fail("Unsafe node_modules ownership or write permissions")
+
+
 def install(expected):
     verify_installer(expected)
     process = subprocess.Popen(
@@ -217,8 +225,7 @@ def install(expected):
         raise
     if status:
         raise subprocess.CalledProcessError(status, process.args)
-    if not (ROOT / "node_modules").is_symlink() or (ROOT / "node_modules").resolve() != NODE_MODULES.resolve():
-        fail("The managed node_modules link changed during installation")
+    verify_node_modules()
 
 
 def deploy(commit, archive_hash, installer_hash):
@@ -228,10 +235,7 @@ def deploy(commit, archive_hash, installer_hash):
         fail("Invalid SHA-256 identifier")
     if ROOT.is_symlink() or not ROOT.is_dir():
         fail("Application root is missing or is a symbolic link")
-    if not (ROOT / "node_modules").is_symlink() or (ROOT / "node_modules").resolve() != NODE_MODULES.resolve():
-        fail("Unexpected cPanel-managed node_modules link")
-    if not NODE_MODULES.is_dir():
-        fail("The cPanel-managed dependency directory is missing")
+    verify_node_modules()
     verify_installer(installer_hash)
 
     STATE.mkdir(mode=0o700, exist_ok=True)
