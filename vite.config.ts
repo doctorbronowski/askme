@@ -10,7 +10,7 @@ export default defineConfig(({ command }) => ({
     host: '127.0.0.1',
     allowedHosts: ['hypori.local.com'],
     proxy: {
-      '/api': 'http://127.0.0.1:3001',
+      '/api': { target: 'http://127.0.0.1:3001', changeOrigin: false },
     },
   },
 }))

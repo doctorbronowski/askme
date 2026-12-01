@@ -1,6 +1,6 @@
 import { appPath } from '../api.ts'
 
-function SiteNav({ current }: { current: 'home' | 'ask' | 'trigger' }) {
+function SiteNav({ current }: { current: 'home' | 'ask' | 'trigger' | 'knowledge' }) {
   return (
     <header className="site-header">
       <nav className="site-nav" aria-label="Main navigation">

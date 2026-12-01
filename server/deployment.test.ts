@@ -55,6 +55,22 @@ describe('production hosting options', () => {
     }
   })
 
+  it('serves protected knowledge routes with their larger body limit under either prefix', async () => {
+    for (const prefix of ['/askme', '']) {
+      const url = `${baseUrl}${prefix}/api/knowledge/documents`
+      assert.equal((await fetch(url)).status, 403)
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hypori-Request': '1' },
+        body: JSON.stringify({ content: 'a'.repeat(70_000) }),
+      })
+      assert.equal(response.status, 400)
+      assert.deepEqual(await response.json(), {
+        error: 'Title is required and must be at most 255 characters.',
+      })
+    }
+  })
+
   it('reports the release identifier', async () => {
     const response = await fetch(`${baseUrl}/askme/api/release`)
     assert.deepEqual(await response.json(), { release: 'a'.repeat(40) })
