@@ -209,7 +209,7 @@ function KnowledgePage() {
         <div className="intro">
           <span className="eyebrow"><span className="eyebrow-dot" aria-hidden="true" />LOCAL KNOWLEDGE</span>
           <h1>Knowledge <span>library.</span></h1>
-          <p>Add articles for Ask Away to consult. Your collection stays local.</p>
+          <p>Add articles for Ask Me to consult. Your collection stays local.</p>
         </div>
         <section className="knowledge-panel" aria-labelledby="import-title">
           <h2 id="import-title">Import an article</h2>

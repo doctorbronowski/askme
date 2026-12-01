@@ -45,11 +45,125 @@ interface FAQMessage {
   content: string
 }
 
+type CompareSide = { answer: string; sources?: KnowledgeSource[] } | { error: string }
+
 interface FAQTurn {
   id: string
   question: string
   answer: string
   sources?: KnowledgeSource[]
+  comparison?: { without: CompareSide; with: CompareSide }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof TypeError
+    ? 'Could not reach the answer service. Check that the local app is running and try again.'
+    : error instanceof Error
+      ? error.message
+      : 'Something went wrong. Please try again.'
+}
+
+async function requestAnswer(
+  question: string,
+  history: FAQMessage[],
+  provider: ProviderId,
+  useKnowledge: boolean,
+): Promise<{ answer: string; sources?: KnowledgeSource[] }> {
+  const response = await fetch(apiUrl('answer'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(useKnowledge ? { 'X-Hypori-Request': '1' } : {}),
+    },
+    body: JSON.stringify({ question, history, provider, ...(useKnowledge ? { useKnowledge: true } : {}) }),
+  })
+  let parsed: unknown
+  try {
+    parsed = await response.json()
+  } catch {
+    throw new Error(response.ok
+      ? 'The answer service returned an invalid response. Please try again.'
+      : `The answer service returned an unexpected response (HTTP ${response.status}). Check that the local app and API are running.`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('The answer service returned an invalid response. Please try again.')
+  }
+  const result = parsed as AnswerResponse
+
+  if (!response.ok) {
+    throw new Error(
+      typeof result.error === 'string'
+        ? result.error
+        : 'We could not get an answer. Please try again.',
+    )
+  }
+
+  const answer = result.answer
+  if (typeof answer !== 'string' || !answer.trim()) {
+    throw new Error('The answer service returned an empty response. Please try again.')
+  }
+
+  let sources: KnowledgeSource[] | undefined
+  if (useKnowledge) {
+    if (!Array.isArray(result.sources) || result.sources.length > 5 ||
+      !result.sources.every(isKnowledgeSource) ||
+      !['answered', 'insufficient'].includes(String(result.status)) ||
+      (result.status === 'answered') !== (result.sources.length > 0)) {
+      throw new Error('The knowledge answer service returned an invalid response. Please try again.')
+    }
+    sources = result.sources
+  }
+  return { answer, sources }
+}
+
+function KnowledgeSources({ sources }: { sources?: KnowledgeSource[] }) {
+  if (!sources || sources.length === 0) return null
+  return (
+    <section className="knowledge-sources" aria-label="Knowledge sources">
+      <h3>Sources consulted</h3>
+      <ul>
+        {sources.map((source) => {
+          const url = safeSourceUrl(source.sourceUrl)
+          return (
+            <li key={`${source.documentId}-${source.chunkId}`}>
+              <span className="source-id">[{source.id}]</span>{' '}
+              {url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+              ) : source.title}
+              {source.publishedAt && <span className="source-date"> · {source.publishedAt}</span>}
+              <details>
+                <summary>View excerpt{source.truncated ? ' (shortened)' : ''}</summary>
+                <p className="source-excerpt">{source.excerpt}</p>
+              </details>
+            </li>
+          )
+        })}
+      </ul>
+      <p>Retrieval is approximate; a listed source may not fully support the answer.</p>
+    </section>
+  )
+}
+
+function CompareCard({ id, label, side }: { id: string; label: string; side: CompareSide }) {
+  const failed = 'error' in side
+  return (
+    <section
+      className={`response-card answer-card${failed ? ' error-card' : ''}`}
+      aria-labelledby={id}
+    >
+      <div className="answer-heading">
+        <span className="response-icon" aria-hidden="true">
+          {failed ? '!' : '✳'}
+        </span>
+        <div>
+          <span className="answer-label">{label}</span>
+          <h2 id={id}>{failed ? 'We hit a snag' : 'Here’s what we found'}</h2>
+        </div>
+      </div>
+      <p className="answer-copy">{failed ? side.error : side.answer}</p>
+      {!failed && <KnowledgeSources sources={side.sources} />}
+    </section>
+  )
 }
 
 function AskAwayApp() {
@@ -74,55 +188,13 @@ function AskAwayApp() {
 
     try {
       const history: FAQMessage[] = conversation
+        .filter((turn) => !turn.comparison)
         .slice(-MAX_CONTEXT_MESSAGES / 2)
         .flatMap((turn) => [
           { role: 'user', content: turn.question },
           { role: 'assistant', content: turn.answer },
         ])
-      const response = await fetch(apiUrl('answer'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(useKnowledge ? { 'X-Hypori-Request': '1' } : {}),
-        },
-        body: JSON.stringify({ question: trimmedQuestion, history, provider, ...(useKnowledge ? { useKnowledge: true } : {}) }),
-      })
-      let parsed: unknown
-      try {
-        parsed = await response.json()
-      } catch {
-        throw new Error(response.ok
-          ? 'The answer service returned an invalid response. Please try again.'
-          : `The answer service returned an unexpected response (HTTP ${response.status}). Check that the local app and API are running.`)
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new Error('The answer service returned an invalid response. Please try again.')
-      }
-      const result = parsed as AnswerResponse
-
-      if (!response.ok) {
-        throw new Error(
-          typeof result.error === 'string'
-            ? result.error
-            : 'We could not get an answer. Please try again.',
-        )
-      }
-
-      const answer = result.answer
-      if (typeof answer !== 'string' || !answer.trim()) {
-        throw new Error('The answer service returned an empty response. Please try again.')
-      }
-
-      let sources: KnowledgeSource[] | undefined
-      if (useKnowledge) {
-        if (!Array.isArray(result.sources) || result.sources.length > 5 ||
-          !result.sources.every(isKnowledgeSource) ||
-          !['answered', 'insufficient'].includes(String(result.status)) ||
-          (result.status === 'answered') !== (result.sources.length > 0)) {
-          throw new Error('The knowledge answer service returned an invalid response. Please try again.')
-        }
-        sources = result.sources
-      }
+      const { answer, sources } = await requestAnswer(trimmedQuestion, history, provider, useKnowledge)
 
       const id = `turn-${nextTurnId.current++}`
       setConversation((currentConversation) => [
@@ -131,13 +203,41 @@ function AskAwayApp() {
       ])
       setQuestion('')
     } catch (requestError) {
-      setError(
-        requestError instanceof TypeError
-          ? 'Could not reach the answer service. Check that the local app is running and try again.'
-          : requestError instanceof Error
-            ? requestError.message
-            : 'Something went wrong. Please try again.',
-      )
+      setError(errorMessage(requestError))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  async function handleCompare() {
+    const trimmedQuestion = question.trim()
+    if (!trimmedQuestion || isLoading) {
+      return
+    }
+
+    setIsLoading(true)
+    setError('')
+
+    const settle = async (knowledge: boolean): Promise<CompareSide> => {
+      try {
+        return await requestAnswer(trimmedQuestion, [], provider, knowledge)
+      } catch (requestError) {
+        return { error: errorMessage(requestError) }
+      }
+    }
+
+    try {
+      const [without, withKnowledge] = await Promise.all([settle(false), settle(true)])
+      if ('error' in without && 'error' in withKnowledge) {
+        setError(withKnowledge.error)
+        return
+      }
+      const id = `turn-${nextTurnId.current++}`
+      setConversation((currentConversation) => [
+        ...currentConversation,
+        { id, question: trimmedQuestion, answer: '', comparison: { without, with: withKnowledge } },
+      ])
+      setQuestion('')
     } finally {
       setIsLoading(false)
     }
@@ -161,7 +261,6 @@ function AskAwayApp() {
               setConversation([])
               setError('')
               setProvider(nextProvider)
-              if (nextProvider !== 'ollama') setUseKnowledge(false)
             }}
           />
           <div className="knowledge-option">
@@ -170,7 +269,7 @@ function AskAwayApp() {
                 id="use-knowledge"
                 type="checkbox"
                 checked={useKnowledge}
-                disabled={isLoading || provider !== 'ollama'}
+                disabled={isLoading}
                 aria-describedby="knowledge-hint"
                 onChange={(event) => {
                   if (conversation.length > 0 &&
@@ -180,12 +279,12 @@ function AskAwayApp() {
                   setUseKnowledge(event.target.checked)
                 }}
               />
-              Use my knowledge collection
+              Use my RAG knowledge library
             </label>
             <p id="knowledge-hint">
               {provider === 'ollama'
                 ? 'Optional. Searches your articles with local Ollama; follow-up searches use the current question only.'
-                : 'Knowledge answers are available only with local Ollama.'}
+                : 'Optional. Your articles are searched locally, but the matching excerpts are sent to the selected provider over the internet. Follow-up searches use the current question only.'}
             </p>
           </div>
           <label htmlFor="question">
@@ -230,6 +329,14 @@ function AskAwayApp() {
                 <span aria-hidden="true">↗</span>
               </>
             )}
+          </button>
+          <button
+            className="compare-button"
+            type="button"
+            onClick={handleCompare}
+            disabled={isLoading || !question.trim()}
+          >
+            Compare with and without knowledge
           </button>
         </form>
 
@@ -283,49 +390,47 @@ function AskAwayApp() {
                     <span className="user-label">YOU ASKED</span>
                     <p>{turn.question}</p>
                   </div>
-                  <section
-                    className="response-card answer-card"
-                    aria-labelledby={`answer-title-${turn.id}`}
-                  >
-                    <div className="answer-heading">
-                      <span className="response-icon" aria-hidden="true">
-                        ✳
-                      </span>
-                      <div>
-                        <span className="answer-label">YOUR ANSWER</span>
-                        <h2 id={`answer-title-${turn.id}`}>Here’s what we found</h2>
+                  {turn.comparison ? (
+                    <>
+                      <div className="compare-grid">
+                        <CompareCard
+                          id={`answer-title-${turn.id}-without`}
+                          label="WITHOUT KNOWLEDGE"
+                          side={turn.comparison.without}
+                        />
+                        <CompareCard
+                          id={`answer-title-${turn.id}-with`}
+                          label="WITH KNOWLEDGE"
+                          side={turn.comparison.with}
+                        />
                       </div>
-                    </div>
-                    <p className="answer-copy">{turn.answer}</p>
-                    {turn.sources && turn.sources.length > 0 && (
-                      <section className="knowledge-sources" aria-label="Knowledge sources">
-                        <h3>Sources consulted</h3>
-                        <ul>
-                          {turn.sources.map((source) => {
-                            const url = safeSourceUrl(source.sourceUrl)
-                            return (
-                              <li key={`${source.documentId}-${source.chunkId}`}>
-                                <span className="source-id">[{source.id}]</span>{' '}
-                                {url ? (
-                                  <a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-                                ) : source.title}
-                                {source.publishedAt && <span className="source-date"> · {source.publishedAt}</span>}
-                                <details>
-                                  <summary>View excerpt{source.truncated ? ' (shortened)' : ''}</summary>
-                                  <p className="source-excerpt">{source.excerpt}</p>
-                                </details>
-                              </li>
-                            )
-                          })}
-                        </ul>
-                        <p>Retrieval is approximate; a listed source may not fully support the answer.</p>
-                      </section>
-                    )}
-                    <p className="answer-disclaimer">
-                      AI can make mistakes. For important topics, double-check with a trusted
-                      source.
-                    </p>
-                  </section>
+                      <p className="answer-disclaimer compare-note">
+                        Comparison turns are not used as context for follow-up questions. AI can make
+                        mistakes; double-check important topics with a trusted source.
+                      </p>
+                    </>
+                  ) : (
+                    <section
+                      className="response-card answer-card"
+                      aria-labelledby={`answer-title-${turn.id}`}
+                    >
+                      <div className="answer-heading">
+                        <span className="response-icon" aria-hidden="true">
+                          ✳
+                        </span>
+                        <div>
+                          <span className="answer-label">YOUR ANSWER</span>
+                          <h2 id={`answer-title-${turn.id}`}>Here’s what we found</h2>
+                        </div>
+                      </div>
+                      <p className="answer-copy">{turn.answer}</p>
+                      <KnowledgeSources sources={turn.sources} />
+                      <p className="answer-disclaimer">
+                        AI can make mistakes. For important topics, double-check with a trusted
+                        source.
+                      </p>
+                    </section>
+                  )}
                 </div>
               ))}
             </section>
@@ -373,7 +478,7 @@ function Dashboard() {
                 <span className="local-dot" aria-hidden="true" />
                 READY TO EXPLORE
               </span>
-              <span className="project-title">Trigger</span>
+              <span className="project-title">Auto Input Demo</span>
               <span className="project-description">
                 Choose a button to ask a preset question and get a fresh answer.
               </span>
@@ -389,9 +494,9 @@ function Dashboard() {
                 <span className="local-dot" aria-hidden="true" />
                 LOCAL KNOWLEDGE
               </span>
-              <span className="project-title">Knowledge Library</span>
+              <span className="project-title">Rag Knowledge Library</span>
               <span className="project-description">
-                Add and manage the articles Ask Away can use for grounded answers.
+                Add and manage the articles Ask Me can use for grounded answers.
               </span>
             </span>
             <span className="project-arrow" aria-hidden="true">↗</span>

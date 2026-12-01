@@ -5,6 +5,7 @@ import type { Server } from 'node:http'
 import { request as httpRequest } from 'node:http'
 import { createFAQApp } from './app.ts'
 import type { FAQAnswerProvider, FAQMessage, KnowledgeContext } from './faqProvider.ts'
+import { HostedProviderError } from './hostedProvider.ts'
 import { KnowledgeError } from './knowledgeService.ts'
 import { timeoutSetting } from './knowledgeTimeouts.ts'
 import { OllamaKnowledgeTimeoutError } from './ollamaProvider.ts'
@@ -33,9 +34,11 @@ describe('knowledge answer API', () => {
       return 'A local answer.'
     },
   }
+  let hostedFailure = false
   const hosted: FAQAnswerProvider = {
-    async generateAnswer() {
-      hostedCalls.push('hosted')
+    async generateAnswer(_question, _history, knowledge) {
+      hostedCalls.push(knowledge ? 'hosted-knowledge' : 'hosted')
+      if (hostedFailure) throw new HostedProviderError('Provider rate limit reached. Please try again later.', 429)
       return 'Hosted answer.'
     },
   }
@@ -84,10 +87,10 @@ describe('knowledge answer API', () => {
     assert.equal(questions.length, count)
   })
 
-  it('rejects hosted RAG and untrusted or invalid requests before retrieval', async () => {
+  it('rejects untrusted or invalid knowledge requests before retrieval', async () => {
     const count = questions.length
     const hostedCount = hostedCalls.length
-    assert.equal((await ask({ question: 'Hello', provider: 'groq', useKnowledge: true })).status, 400)
+    assert.equal((await ask({ question: 'Hello', provider: 'groq', useKnowledge: true }, { origin: 'https://evil.example' })).status, 403)
     assert.equal((await ask({ question: 'Hello', useKnowledge: 'true' })).status, 400)
     assert.equal((await ask({ question: 'Hello', useKnowledge: true }, { origin: 'https://evil.example' })).status, 403)
     const invalidHost = await new Promise<number>((resolve, reject) => {
@@ -122,6 +125,26 @@ describe('knowledge answer API', () => {
     assert.deepEqual(calls.at(-1), {
       question: 'When is it watered?', history, knowledge: { sources: [{ id: 'S1', text: source.content }] },
     })
+  })
+
+  it('answers from the knowledge collection with a hosted provider and maps its failures', async (context) => {
+    context.mock.method(console, 'error', () => {})
+    const response = await ask({ question: 'Who won?', provider: 'groq', useKnowledge: true })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.answer, 'Hosted answer.')
+    assert.equal(body.status, 'answered')
+    assert.equal(body.sources[0].documentId, 7)
+    assert.equal(hostedCalls.at(-1), 'hosted-knowledge')
+
+    hostedFailure = true
+    try {
+      const failed = await ask({ question: 'Who won?', provider: 'groq', useKnowledge: true })
+      assert.equal(failed.status, 429)
+      assert.match((await failed.json()).error, /rate limit/)
+    } finally {
+      hostedFailure = false
+    }
   })
 
   it('abstains without calling a model when there are no relevant sources', async () => {

@@ -155,11 +155,6 @@ export function createFAQApp({
       return
     }
 
-    if (useKnowledge && (selected.id !== 'ollama' || !selected.local)) {
-      response.status(400).json({ error: 'Knowledge answers are available only with local Ollama.' })
-      return
-    }
-
     if (useKnowledge && (!isLocalRequest(request) || request.get('x-hypori-request') !== '1' || !request.is('application/json'))) {
       response.status(403).json({ error: 'Knowledge requests must originate from this local application.' })
       return
@@ -235,8 +230,15 @@ export function createFAQApp({
           response.json({ answer, status: 'answered', sources })
         } catch (error) {
           if (controller.signal.aborted || error instanceof OllamaKnowledgeTimeoutError) {
-            console.error('Local knowledge answer generation timed out.')
-            response.status(504).json({ error: 'The local knowledge answer timed out. Try a more specific question.' })
+            console.error('Knowledge answer generation timed out.')
+            response.status(504).json({
+              error: selected.local
+                ? 'The local knowledge answer timed out. Try a more specific question.'
+                : 'The knowledge answer timed out. Try a more specific question.',
+            })
+          } else if (error instanceof HostedProviderError) {
+            console.error(`Knowledge answer generation failed with ${selected.id}.`)
+            response.status(error.status).json({ error: error.message })
           } else {
             console.error('Local knowledge answer generation failed.')
             response.status(503).json({ error: 'Could not generate a knowledge answer. Check that local Ollama is running.' })

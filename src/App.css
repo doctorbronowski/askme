@@ -334,6 +334,51 @@
   opacity: 0.5;
 }
 
+.compare-button {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+  border: 1px solid var(--green);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--green-dark);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.compare-button:not(:disabled):hover {
+  background: rgba(132, 173, 100, 0.12);
+}
+
+.compare-button:focus-visible {
+  outline: 3px solid #a7c77f;
+  outline-offset: 3px;
+}
+
+.compare-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.compare-note {
+  margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .spinner {
   width: 14px;
   height: 14px;
