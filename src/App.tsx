@@ -253,7 +253,7 @@ function Dashboard() {
                 <span className="local-dot" aria-hidden="true" />
                 READY TO EXPLORE
               </span>
-              <span className="project-title">Ask Me</span>
+              <span className="project-title">Ask A Question</span>
               <span className="project-description">
                 Ask a question, get an answer, and follow the conversation wherever it goes.
               </span>
