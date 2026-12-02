@@ -61,10 +61,10 @@ export function resolveEmbeddingProvider(
   storedModelIdentity: string | null,
   options: { ollamaBaseUrl?: string; geminiApiKey?: string; preferredProvider?: 'ollama' | 'gemini' } = {},
 ): EmbeddingProvider {
-  if (storedModelIdentity && storedModelIdentity.startsWith('nomic-embed-text')) {
+  if (storedModelIdentity?.startsWith('nomic-embed-text')) {
     return new OllamaEmbeddingProvider(options.ollamaBaseUrl)
   }
-  if (storedModelIdentity && storedModelIdentity.startsWith('gemini-embedding')) {
+  if (storedModelIdentity?.startsWith('gemini-embedding')) {
     return new GeminiEmbeddingProvider(options.geminiApiKey)
   }
   if (storedModelIdentity) {
