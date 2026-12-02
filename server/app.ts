@@ -212,9 +212,10 @@ export function createFAQApp({
           connection.release()
         }
       } catch (error) {
-        console.error('[/api/capabilities] Database/pool error:', error instanceof Error ? error.message : String(error))
+        const errorMsg = error instanceof Error ? error.message : String(error)
+        console.error('[/api/capabilities] Database/pool error:', errorMsg)
         ragAvailable = false
-        ragUnavailableReason = 'Could not check knowledge collection status.'
+        ragUnavailableReason = `Could not check knowledge collection status: ${errorMsg}`
       }
 
       response.json({
@@ -222,10 +223,11 @@ export function createFAQApp({
         ragUnavailableReason,
       })
     } catch (error) {
-      console.error('[/api/capabilities] Outer error:', error instanceof Error ? error.message : String(error))
+      const errorMsg = error instanceof Error ? error.message : String(error)
+      console.error('[/api/capabilities] Outer error:', errorMsg)
       response.status(500).json({
         ragAvailable: false,
-        ragUnavailableReason: 'Internal server error while checking capabilities.',
+        ragUnavailableReason: `Internal server error: ${errorMsg}`,
       })
     }
   })
