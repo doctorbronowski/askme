@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react'
-import { apiUrl, appPath, currentRoute } from './api.ts'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { apiUrl, appPath, currentRoute, fetchCapabilities, type Capabilities } from './api.ts'
 import KnowledgePage from './components/KnowledgePage.tsx'
 import ProviderSelector, { type ProviderId } from './components/ProviderSelector.tsx'
 import SiteNav from './components/SiteNav.tsx'
@@ -174,6 +174,20 @@ function AskAwayApp() {
   const [isLoading, setIsLoading] = useState(false)
   const [provider, setProvider] = useState<ProviderId>('ollama')
   const [useKnowledge, setUseKnowledge] = useState(false)
+  const [capabilities, setCapabilities] = useState<Capabilities>({ ragAvailable: true, ragUnavailableReason: null })
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState(true)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCapabilities()
+      .then((caps) => setCapabilities(caps))
+      .catch((error) => {
+        console.error('Failed to fetch capabilities:', error)
+        setCapabilities({ ragAvailable: false, ragUnavailableReason: 'Could not check RAG availability.' })
+      })
+      .finally(() => setCapabilitiesLoading(false))
+    return () => controller.abort()
+  }, [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -268,8 +282,8 @@ function AskAwayApp() {
               <input
                 id="use-knowledge"
                 type="checkbox"
-                checked={useKnowledge}
-                disabled={isLoading}
+                checked={useKnowledge && capabilities.ragAvailable}
+                disabled={isLoading || !capabilities.ragAvailable || capabilitiesLoading}
                 aria-describedby="knowledge-hint"
                 onChange={(event) => {
                   if (conversation.length > 0 &&
@@ -281,11 +295,19 @@ function AskAwayApp() {
               />
               Use my RAG knowledge library
             </label>
-            <p id="knowledge-hint">
-              {provider === 'ollama'
-                ? 'Optional. Searches your articles with local Ollama; follow-up searches use the current question only.'
-                : 'Optional. Your articles are searched locally, but the matching excerpts are sent to the selected provider over the internet. Follow-up searches use the current question only.'}
-            </p>
+            {capabilitiesLoading ? (
+              <p id="knowledge-hint">Checking RAG availability...</p>
+            ) : !capabilities.ragAvailable ? (
+              <p id="knowledge-hint" style={{ color: '#d32f2f' }}>
+                {capabilities.ragUnavailableReason || 'RAG is not available'}
+              </p>
+            ) : (
+              <p id="knowledge-hint">
+                {provider === 'ollama'
+                  ? 'Optional. Searches your articles with local Ollama; follow-up searches use the current question only.'
+                  : 'Optional. Your articles are searched locally, but the matching excerpts are sent to the selected provider over the internet. Follow-up searches use the current question only.'}
+              </p>
+            )}
           </div>
           <label htmlFor="question">
             {conversation.length > 0 ? 'What would you like to ask next?' : 'What’s on your mind?'}

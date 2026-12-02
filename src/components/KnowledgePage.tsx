@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiUrl } from '../api.ts'
+import { apiUrl, fetchCapabilities, type Capabilities } from '../api.ts'
 import { safeSourceUrl } from '../safeSourceUrl.ts'
 import SiteNav from './SiteNav.tsx'
 import './KnowledgePage.css'
@@ -88,6 +88,11 @@ function KnowledgePage() {
   const [actionError, setActionError] = useState('')
   const [selected, setSelected] = useState<DocumentDetail | null>(null)
   const [actionBusy, setActionBusy] = useState(false)
+  const [capabilities, setCapabilities] = useState<Capabilities>({ ragAvailable: true, ragUnavailableReason: null })
+  const [capabilitiesLoading, setCapabilitiesLoading] = useState(true)
+  const [isUnlocked, setIsUnlocked] = useState(false)
+  const [unlockPassword, setUnlockPassword] = useState('')
+  const [unlockError, setUnlockError] = useState('')
 
   // Reload the current page after a mutation or an explicit refresh.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision triggers a reload.
@@ -108,6 +113,18 @@ function KnowledgePage() {
       })
     return () => controller.abort()
   }, [page, revision])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCapabilities()
+      .then((caps) => setCapabilities(caps))
+      .catch((error) => {
+        console.error('Failed to fetch capabilities:', error)
+        setCapabilities({ ragAvailable: false, ragUnavailableReason: 'Could not check RAG availability.' })
+      })
+      .finally(() => setCapabilitiesLoading(false))
+    return () => controller.abort()
+  }, [])
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -202,6 +219,30 @@ function KnowledgePage() {
   const selectedUrl = selected && safeSourceUrl(selected.sourceUrl)
   const pages = list ? Math.max(1, Math.ceil(list.total / list.pageSize)) : 1
 
+  async function handleUnlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setUnlockError('')
+    try {
+      const response = await fetch(apiUrl('knowledge/session'), {
+        method: 'POST',
+        headers: {
+          'X-Hypori-Request': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ password: unlockPassword }),
+      })
+      if (response.ok) {
+        setIsUnlocked(true)
+        setUnlockPassword('')
+      } else {
+        const result = await response.json().catch(() => ({}))
+        setUnlockError(typeof result.error === 'string' ? result.error : 'Invalid password')
+      }
+    } catch (_error) {
+      setUnlockError('Could not unlock knowledge library. Check that the app is running.')
+    }
+  }
+
   return (
     <main className="faq-page">
       <SiteNav current="knowledge" />
@@ -211,6 +252,52 @@ function KnowledgePage() {
           <h1>Knowledge <span>library.</span></h1>
           <p>Add articles for Ask Me to consult. Your collection stays local.</p>
         </div>
+        {capabilitiesLoading && (
+          <section className="knowledge-panel">
+            <p>Checking RAG availability...</p>
+          </section>
+        )}
+        {!capabilitiesLoading && !capabilities.ragAvailable && (
+          <section className="knowledge-panel" style={{ borderColor: '#d32f2f', backgroundColor: '#ffebee' }}>
+            <h2>RAG Not Available</h2>
+            <p style={{ color: '#d32f2f' }}>
+              {capabilities.ragUnavailableReason || 'The knowledge library is not available'}
+            </p>
+          </section>
+        )}
+        {!capabilitiesLoading && capabilities.ragAvailable && !isUnlocked && (
+          <section className="knowledge-panel" aria-labelledby="unlock-title">
+            <h2 id="unlock-title">Unlock Knowledge Library</h2>
+            <p>Enter the admin password to manage your knowledge library.</p>
+            {unlockError && <p className="knowledge-error" role="alert">{unlockError}</p>}
+            <form onSubmit={handleUnlock}>
+              <fieldset>
+                <label htmlFor="unlock-password">Admin Password</label>
+                <input
+                  id="unlock-password"
+                  type="password"
+                  required
+                  value={unlockPassword}
+                  onChange={(event) => setUnlockPassword(event.target.value)}
+                />
+                <button type="submit">Unlock</button>
+              </fieldset>
+            </form>
+          </section>
+        )}
+        {!capabilitiesLoading && capabilities.ragAvailable && isUnlocked && (
+          <section className="knowledge-panel" style={{ backgroundColor: '#e8f5e9' }}>
+            <p style={{ color: '#2e7d32' }}>✓ Knowledge library unlocked</p>
+            <button type="button" className="knowledge-secondary" onClick={() => setIsUnlocked(false)}>Lock</button>
+          </section>
+        )}
+        {!isUnlocked && capabilities.ragAvailable && (
+          <section className="knowledge-panel" style={{ opacity: 0.6, pointerEvents: 'none' }}>
+            <p>Unlock the knowledge library to manage articles.</p>
+          </section>
+        )}
+        {isUnlocked && (
+          <>
         <section className="knowledge-panel" aria-labelledby="import-title">
           <h2 id="import-title">Import an article</h2>
           <p>Only import content you have permission to use. Fetching a URL contacts its website. Review the extracted text before saving. JSON is imported as the complete text.</p>
@@ -290,6 +377,8 @@ function KnowledgePage() {
             </article>
           )}
         </section>
+        </>
+        )}
       </div>
     </main>
   )

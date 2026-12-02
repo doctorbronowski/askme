@@ -190,7 +190,6 @@ export function createKnowledgeService(options: {
   })
 
   let cachedProvider: EmbeddingProvider | undefined
-  let cachedModelIdentity: string | undefined
   let providerError: Error | undefined
 
   async function getProvider(): Promise<EmbeddingProvider> {
@@ -234,7 +233,6 @@ export function createKnowledgeService(options: {
         let modelIdentity: string
         try {
           modelIdentity = await provider.identity()
-          cachedModelIdentity = modelIdentity
         } catch {
           console.error('Knowledge embedding model lookup failed.')
           throw new KnowledgeError('Cannot identify the embedding model. Check that your embedding provider is configured and accessible.', 503)
@@ -268,6 +266,130 @@ export function createKnowledgeService(options: {
 
         const id = await store.save(document, chunks, embeddings, modelIdentity)
         return { id, chunkCount: chunks.length }
+      } finally {
+        busy = false
+      }
+    },
+
+    async reembed(targetModel: 'ollama' | 'gemini') {
+      if (busy) throw new KnowledgeError('Another operation is in progress. Please try again.', 503)
+      busy = true
+      try {
+        const connection = await (pool ?? createKnowledgePool()).getConnection()
+        let locked = false
+        let transaction = false
+        let destroyed = false
+
+        try {
+          // Acquire lock
+          const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, 5) AS acquired', [LOCK_NAME])
+          if (lockRows[0]?.acquired !== 1) {
+            throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
+          }
+          locked = true
+
+          await connection.beginTransaction()
+          transaction = true
+
+          // Get all chunks and their contents
+          const [chunks] = await connection.query<
+            Array<
+              RowDataPacket & {
+                id: number
+                content: string
+              }
+            >
+          >('SELECT id, content FROM knowledge_chunks ORDER BY document_id, chunk_index')
+
+          if (chunks.length === 0) {
+            throw new KnowledgeError('The knowledge collection is empty.', 409)
+          }
+
+          // Resolve target provider
+          const targetProvider = resolveEmbeddingProvider(
+            targetModel === 'ollama' ? 'nomic-embed-text@dummy' : 'gemini-embedding-001@768',
+          )
+
+          let targetIdentity: string
+          try {
+            targetIdentity = await targetProvider.identity()
+          } catch {
+            console.error('Knowledge re-embed target model lookup failed.')
+            throw new KnowledgeError(`Cannot identify the target embedding model. Check that ${targetModel} is configured and accessible.`, 503)
+          }
+
+          // Embed all chunks with target provider
+          const textContents = chunks.map((chunk) => chunk.content)
+          const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+          const remaining = deadline - performance.now()
+
+          if (remaining <= 0) throw new KnowledgeError('Re-embed exceeded the time limit.', 503)
+
+          let newEmbeddings: number[][]
+          try {
+            newEmbeddings = await targetProvider.batchEmbed(textContents, 'document', {
+              timeoutMs: Math.min(remaining, 300_000),
+            })
+          } catch {
+            console.error('Knowledge re-embed generation failed.')
+            throw new KnowledgeError('Re-embedding failed. Check your embedding provider and try again.', 503)
+          }
+
+          // Verify identity consistency after embedding
+          let currentIdentity: string
+          try {
+            currentIdentity = await targetProvider.identity()
+          } catch {
+            console.error('Knowledge re-embed model verification failed.')
+            throw new KnowledgeError('Cannot confirm the target embedding model version.', 503)
+          }
+
+          if (currentIdentity !== targetIdentity) {
+            throw new KnowledgeError('The embedding model changed during re-embedding. Retry the operation.', 503)
+          }
+
+          // Update all chunks in a single transaction
+          for (let i = 0; i < chunks.length; i++) {
+            await connection.execute(
+              `UPDATE knowledge_chunks 
+               SET embedding = ?, embedding_model = ?, embedding_dimensions = ?
+               WHERE id = ?`,
+              [JSON.stringify(newEmbeddings[i]), targetIdentity, EMBEDDING_DIMENSIONS, chunks[i].id],
+            )
+          }
+
+          // Update all documents' embedding_model field
+          await connection.execute('UPDATE knowledge_documents SET embedding_model = ?', [targetIdentity])
+
+          await connection.commit()
+          transaction = false
+
+          return { chunkCount: chunks.length, newModel: targetIdentity }
+        } catch (error) {
+          if (transaction) {
+            try {
+              await connection.rollback()
+            } catch (rollbackError) {
+              connection.destroy()
+              destroyed = true
+              locked = false
+              throw new AggregateError([error, rollbackError], 'Re-embed transaction failed and rollback could not be confirmed.')
+            }
+          }
+          throw error
+        } finally {
+          if (locked) {
+            try {
+              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
+              if (rows[0]?.acquired !== 1) throw new Error('Could not release knowledge lock.')
+            } catch (error) {
+              connection.destroy()
+              destroyed = true
+              throw new Error('Knowledge lock release failed; collection integrity may be compromised.', { cause: error })
+            }
+          }
+          if (!destroyed) connection.release()
+        }
       } finally {
         busy = false
       }

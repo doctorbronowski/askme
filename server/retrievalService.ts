@@ -176,6 +176,7 @@ export function createRetrievalService(options: {
   store?: RetrievalStore
   provider?: EmbeddingProvider
   getCollectionEmbeddingModel?: () => Promise<string | null>
+  embeddingOptions?: { ollamaBaseUrl?: string; geminiApiKey?: string; preferredProvider?: 'ollama' | 'gemini' }
 } = {}) {
   let pool: Pool | undefined
   const store = options.store ?? createMysqlRetrievalStore(() => {
@@ -184,7 +185,6 @@ export function createRetrievalService(options: {
   })
 
   let cachedProvider: EmbeddingProvider | undefined
-  let cachedModelIdentity: string | undefined
   let providerError: Error | undefined
 
   async function getProvider(): Promise<EmbeddingProvider> {
@@ -198,7 +198,7 @@ export function createRetrievalService(options: {
         const collectionModel = options.getCollectionEmbeddingModel
           ? await options.getCollectionEmbeddingModel()
           : null
-        cachedProvider = resolveEmbeddingProvider(collectionModel)
+        cachedProvider = resolveEmbeddingProvider(collectionModel, options.embeddingOptions)
       }
       return cachedProvider
     } catch (error) {

@@ -11,9 +11,11 @@ export interface EmbeddingProvider {
 }
 
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
-  constructor(
-    private baseUrl: string = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/+$/, ''),
-  ) {}
+  private baseUrl: string
+
+  constructor(baseUrl?: string) {
+    this.baseUrl = (baseUrl ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/+$/, '')
+  }
 
   async identity(): Promise<string> {
     return getOllamaModelIdentity({ baseUrl: this.baseUrl })
@@ -57,7 +59,7 @@ export class GeminiEmbeddingProvider implements EmbeddingProvider {
 
 export function resolveEmbeddingProvider(
   storedModelIdentity: string | null,
-  options: { ollamaBaseUrl?: string; geminiApiKey?: string } = {},
+  options: { ollamaBaseUrl?: string; geminiApiKey?: string; preferredProvider?: 'ollama' | 'gemini' } = {},
 ): EmbeddingProvider {
   if (storedModelIdentity && storedModelIdentity.startsWith('nomic-embed-text')) {
     return new OllamaEmbeddingProvider(options.ollamaBaseUrl)
@@ -69,7 +71,11 @@ export function resolveEmbeddingProvider(
     throw new Error(`Unknown embedding model: ${storedModelIdentity}`)
   }
 
-  if (options.geminiApiKey || process.env.GEMINI_API_KEY) {
+  // For empty collection: use preferred provider if set, else prefer Gemini if available
+  if (options.preferredProvider === 'ollama') {
+    return new OllamaEmbeddingProvider(options.ollamaBaseUrl)
+  }
+  if (options.preferredProvider === 'gemini' || options.geminiApiKey) {
     return new GeminiEmbeddingProvider(options.geminiApiKey)
   }
 
