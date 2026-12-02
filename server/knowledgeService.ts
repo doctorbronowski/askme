@@ -381,11 +381,13 @@ export function createKnowledgeService(options: {
           if (locked) {
             try {
               const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
-              if (rows[0]?.acquired !== 1) throw new Error('Could not release knowledge lock.')
+              if (rows[0]?.acquired !== 1) {
+                console.error('Could not release knowledge lock.')
+              }
             } catch (error) {
               connection.destroy()
               destroyed = true
-              throw new Error('Knowledge lock release failed; collection integrity may be compromised.', { cause: error })
+              console.error('Knowledge lock release failed; collection integrity may be compromised.', error)
             }
           }
           if (!destroyed) connection.release()
