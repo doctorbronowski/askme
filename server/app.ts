@@ -197,6 +197,7 @@ export function createFAQApp({
                 clearTimeout(timeout)
               }
             } catch (error) {
+              console.error('[/api/capabilities] Provider check failed for model:', storedModelIdentity, error instanceof Error ? error.message : String(error))
               ragAvailable = false
               if (storedModelIdentity?.startsWith('nomic-embed-text')) {
                 ragUnavailableReason = 'The local embedding model (Ollama) is not available.'
@@ -211,6 +212,7 @@ export function createFAQApp({
           connection.release()
         }
       } catch (error) {
+        console.error('[/api/capabilities] Database/pool error:', error instanceof Error ? error.message : String(error))
         ragAvailable = false
         ragUnavailableReason = 'Could not check knowledge collection status.'
       }
@@ -220,6 +222,7 @@ export function createFAQApp({
         ragUnavailableReason,
       })
     } catch (error) {
+      console.error('[/api/capabilities] Outer error:', error instanceof Error ? error.message : String(error))
       response.status(500).json({
         ragAvailable: false,
         ragUnavailableReason: 'Internal server error while checking capabilities.',
