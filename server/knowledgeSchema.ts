@@ -39,6 +39,7 @@ const expectedColumns = {
     content: ['longtext', 'NO'],
     source_url: ['varchar(2048)', 'YES'],
     published_at: ['date', 'YES'],
+    embedding_model: ['varchar(100)', 'NO'],
     created_at: ['timestamp', 'NO'],
     updated_at: ['timestamp', 'NO'],
   },
@@ -60,6 +61,7 @@ const createDocuments = `CREATE TABLE IF NOT EXISTS knowledge_documents (
   content LONGTEXT NOT NULL,
   source_url VARCHAR(2048) NULL,
   published_at DATE NULL,
+  embedding_model VARCHAR(100) NOT NULL DEFAULT 'gemini-embedding-001@768',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`

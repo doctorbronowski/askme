@@ -1,7 +1,7 @@
 import type { FieldPacket, RowDataPacket } from 'mysql2'
 import type { Pool } from 'mysql2/promise'
 import { createKnowledgePool } from './database.ts'
-import { cosineSimilarity, EMBEDDING_DIMENSIONS, getEmbedding, getEmbeddingModelIdentity } from './embeddingService.ts'
+import { cosineSimilarity, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
 import { KnowledgeError, MAX_CHUNKS, MAX_DOCUMENTS, parseHttpUrl } from './knowledgeService.ts'
 
 export const MAX_RETRIEVAL_CHUNKS = MAX_DOCUMENTS * MAX_CHUNKS
@@ -174,17 +174,38 @@ function fitMatches(ranked: RetrievedChunk[]): RetrievedChunk[] {
 
 export function createRetrievalService(options: {
   store?: RetrievalStore
-  embed?: (text: string, signal?: AbortSignal) => Promise<number[]>
-  getModelIdentity?: (signal?: AbortSignal) => Promise<string>
-  baseUrl?: string
+  provider?: EmbeddingProvider
+  getCollectionEmbeddingModel?: () => Promise<string | null>
 } = {}) {
   let pool: Pool | undefined
   const store = options.store ?? createMysqlRetrievalStore(() => {
     pool ??= createKnowledgePool()
     return pool
   })
-  const embed = options.embed ?? ((text, signal) => getEmbedding(text, 'query', { baseUrl: options.baseUrl, signal }))
-  const getModelIdentity = options.getModelIdentity ?? ((signal) => getEmbeddingModelIdentity({ baseUrl: options.baseUrl, signal }))
+
+  let cachedProvider: EmbeddingProvider | undefined
+  let cachedModelIdentity: string | undefined
+  let providerError: Error | undefined
+
+  async function getProvider(): Promise<EmbeddingProvider> {
+    if (cachedProvider) return cachedProvider
+    if (providerError) throw providerError
+
+    try {
+      if (options.provider) {
+        cachedProvider = options.provider
+      } else {
+        const collectionModel = options.getCollectionEmbeddingModel
+          ? await options.getCollectionEmbeddingModel()
+          : null
+        cachedProvider = resolveEmbeddingProvider(collectionModel)
+      }
+      return cachedProvider
+    } catch (error) {
+      providerError = error instanceof Error ? error : new Error(String(error))
+      throw providerError
+    }
+  }
 
   return {
     async retrieve(question: string, signal?: AbortSignal): Promise<{ status: 'ok' | 'empty_collection' | 'no_relevant_sources'; matches: RetrievedChunk[] }> {
@@ -192,19 +213,28 @@ export function createRetrievalService(options: {
         throw new KnowledgeError('Question is required and must be at most 500 characters.')
       }
       signal?.throwIfAborted()
-      const modelIdentity = await getModelIdentity(signal)
+
+      const provider = await getProvider()
+      const modelIdentity = await provider.identity()
       signal?.throwIfAborted()
-      const query = await embed(question.trim(), signal)
+
+      const query = await provider.embed(question.trim(), 'query', { signal })
       signal?.throwIfAborted()
+
       if (!isValidVector(query)) throw new Error('Query embedding is invalid.')
-      if (await getModelIdentity(signal) !== modelIdentity) {
+
+      const currentIdentity = await provider.identity()
+      if (currentIdentity !== modelIdentity) {
         throw new Error('The embedding model changed during retrieval. Please retry.')
       }
       signal?.throwIfAborted()
+
       const chunks = await store.load(signal)
       signal?.throwIfAborted()
+
       if (chunks.length > MAX_RETRIEVAL_CHUNKS) throw new Error('Knowledge collection exceeds retrieval limits.')
       if (chunks.length === 0) return { status: 'empty_collection', matches: [] }
+
       const ranked: RetrievedChunk[] = []
       for (const chunk of chunks) {
         if (chunk.embeddingModel !== modelIdentity || chunk.embeddingDimensions !== EMBEDDING_DIMENSIONS) {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
+import type { EmbeddingProvider } from './embeddingService.ts'
 import {
   createKnowledgeService, createMysqlKnowledgeStore, MAX_DOCUMENT_BYTES, validateDocument,
 } from './knowledgeService.ts'
@@ -8,7 +9,59 @@ import {
 const document = { title: ' Article ', content: 'one two three', sourceUrl: 'https://example.com/a', publishedAt: '2024-02-29' }
 const vector = Array(768).fill(0.1)
 const modelIdentity = `nomic-embed-text@${'a'.repeat(64)}`
-const getModelIdentity = async () => modelIdentity
+
+class TestEmbeddingProvider implements EmbeddingProvider {
+  calls: string[] = []
+
+  async identity(): Promise<string> {
+    return modelIdentity
+  }
+
+  async embed(): Promise<number[]> {
+    this.calls.push('embed')
+    return vector
+  }
+
+  async batchEmbed(texts: string[]): Promise<number[][]> {
+    return texts.map(() => {
+      this.calls.push('embed')
+      return vector
+    })
+  }
+}
+
+class ChangeModelProvider implements EmbeddingProvider {
+  checks = 0
+
+  async identity(): Promise<string> {
+    return this.checks++ === 0 ? modelIdentity : 'different'
+  }
+
+  async embed(): Promise<number[]> {
+    return vector
+  }
+
+  async batchEmbed(texts: string[]): Promise<number[][]> {
+    return texts.map(() => vector)
+  }
+}
+
+class FailingEmbeddingProvider implements EmbeddingProvider {
+  release: (() => void) | undefined
+
+  async identity(): Promise<string> {
+    return modelIdentity
+  }
+
+  async embed(): Promise<number[]> {
+    await new Promise<void>((resolve) => { this.release = resolve })
+    throw new Error('embedding failure')
+  }
+
+  async batchEmbed(): Promise<number[][]> {
+    throw new Error('embedding failure')
+  }
+}
 
 describe('knowledge ingestion', () => {
   it('validates article fields, dates, URLs and size', () => {
@@ -28,13 +81,13 @@ describe('knowledge ingestion', () => {
   })
 
   it('generates all embeddings before saving and returns the chunk count', async () => {
-    const calls: string[] = []
+    const provider = new TestEmbeddingProvider()
+    let saved = false
     const service = createKnowledgeService({
-      getModelIdentity,
-      embed: async () => { calls.push('embed'); return vector },
-      store: { async save(saved, chunks, embeddings) {
-        calls.push('save')
-        assert.equal(saved.title, 'Article')
+      provider,
+      store: { async save(saved_doc, chunks, embeddings) {
+        saved = true
+        assert.equal(saved_doc.title, 'Article')
         assert.equal(chunks.length, 2)
         assert.equal(embeddings.length, 2)
         return 42
@@ -42,44 +95,41 @@ describe('knowledge ingestion', () => {
     })
     const result = await service.ingest({ ...document, content: Array(201).fill('word').join(' ') })
     assert.deepEqual(result, { id: 42, chunkCount: 2 })
-    assert.deepEqual(calls, ['embed', 'embed', 'save'])
+    assert.equal(provider.calls.length, 2)
+    assert.ok(saved)
   })
 
   it('rejects oversized chunks and excessive chunk counts before embedding', async () => {
+    const provider = new TestEmbeddingProvider()
     const service = createKnowledgeService({
-      getModelIdentity,
-      embed: async () => { throw new Error('must not run') },
+      provider,
       store: { async save() { throw new Error('must not save') } },
     })
     await assert.rejects(service.ingest({ ...document, content: 'x'.repeat(32_001) }), /chunk exceeds/)
     await assert.rejects(service.ingest({ ...document, content: Array(13_632).fill('a').join(' ') }), /limit of 80 chunks/)
+    assert.equal(provider.calls.length, 0)
   })
 
   it('does not save when embedding fails and bounds concurrent ingestion', async () => {
-    let release: (() => void) | undefined
     let saves = 0
+    const provider = new FailingEmbeddingProvider()
     const service = createKnowledgeService({
-      getModelIdentity,
-      embed: async () => {
-        await new Promise<void>((resolve) => { release = resolve })
-        throw new Error('embedding failure')
-      },
+      provider,
       store: { async save() { saves++; return 1 } },
     })
     const first = service.ingest(document)
     await assert.rejects(service.ingest(document), /Another article/)
-    assert.ok(release)
-    release()
+    assert.ok(provider.release)
+    provider.release()
     await assert.rejects(first, /Embedding failed/)
     assert.equal(saves, 0)
   })
 
   it('does not save if the embedding model changes during ingestion', async () => {
-    let checks = 0
     let saved = false
+    const provider = new ChangeModelProvider()
     const service = createKnowledgeService({
-      getModelIdentity: async () => checks++ === 0 ? modelIdentity : 'different',
-      embed: async () => vector,
+      provider,
       store: { async save() { saved = true; return 1 } },
     })
     await assert.rejects(service.ingest(document), /model changed/)

@@ -2,7 +2,7 @@ import type { Pool } from 'mysql2/promise'
 import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
 import { chunkText } from './chunkingService.ts'
 import { createKnowledgePool } from './database.ts'
-import { EMBEDDING_DIMENSIONS, getEmbedding, getEmbeddingModelIdentity } from './embeddingService.ts'
+import { EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
 
 export const MAX_DOCUMENT_BYTES = 100_000
 export const MAX_CHUNKS = 80
@@ -180,16 +180,39 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
 
 export function createKnowledgeService(options: {
   store?: KnowledgeStore
-  embed?: (text: string, timeoutMs: number) => Promise<number[]>
-  getModelIdentity?: (timeoutMs: number) => Promise<string>
+  provider?: EmbeddingProvider
+  getCollectionEmbeddingModel?: () => Promise<string | null>
 } = {}) {
   let pool: Pool | undefined
   const store = options.store ?? createMysqlKnowledgeStore(() => {
     pool ??= createKnowledgePool()
     return pool
   })
-  const embed = options.embed ?? ((text, timeoutMs) => getEmbedding(text, 'document', { timeoutMs }))
-  const getModelIdentity = options.getModelIdentity ?? ((timeoutMs) => getEmbeddingModelIdentity({ timeoutMs }))
+
+  let cachedProvider: EmbeddingProvider | undefined
+  let cachedModelIdentity: string | undefined
+  let providerError: Error | undefined
+
+  async function getProvider(): Promise<EmbeddingProvider> {
+    if (cachedProvider) return cachedProvider
+    if (providerError) throw providerError
+
+    try {
+      if (options.provider) {
+        cachedProvider = options.provider
+      } else {
+        const collectionModel = options.getCollectionEmbeddingModel
+          ? await options.getCollectionEmbeddingModel()
+          : null
+        cachedProvider = resolveEmbeddingProvider(collectionModel)
+      }
+      return cachedProvider
+    } catch (error) {
+      providerError = error instanceof Error ? error : new Error(String(error))
+      throw providerError
+    }
+  }
+
   let busy = false
   return {
     async ingest(input: unknown) {
@@ -204,37 +227,45 @@ export function createKnowledgeService(options: {
       if (busy) throw new KnowledgeError('Another article is being ingested. Please try again.', 503)
       busy = true
       try {
+        const provider = await getProvider()
         const embeddings: number[][] = []
         const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+
         let modelIdentity: string
         try {
-          modelIdentity = await getModelIdentity(60_000)
+          modelIdentity = await provider.identity()
+          cachedModelIdentity = modelIdentity
         } catch {
           console.error('Knowledge embedding model lookup failed.')
-          throw new KnowledgeError('Cannot identify the Ollama embedding model. Check that the model is installed.', 503)
+          throw new KnowledgeError('Cannot identify the embedding model. Check that your embedding provider is configured and accessible.', 503)
         }
+
         for (const chunk of chunks) {
           const remaining = deadline - performance.now()
           if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
           try {
-            embeddings.push(await embed(chunk, Math.min(60_000, remaining)))
+            embeddings.push(await provider.embed(chunk, 'document', { timeoutMs: Math.min(60_000, remaining) }))
           } catch {
             console.error('Knowledge embedding generation failed.')
-            throw new KnowledgeError('Embedding failed. Check Ollama and its embedding model; shorten unusually large chunks if needed.', 503)
+            throw new KnowledgeError('Embedding failed. Check your embedding provider and try again.', 503)
           }
         }
+
         const remaining = deadline - performance.now()
         if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
+
         let currentIdentity: string
         try {
-          currentIdentity = await getModelIdentity(Math.min(60_000, remaining))
+          currentIdentity = await provider.identity()
         } catch {
           console.error('Knowledge embedding model lookup failed.')
-          throw new KnowledgeError('Cannot confirm the Ollama embedding model version.', 503)
+          throw new KnowledgeError('Cannot confirm the embedding model version.', 503)
         }
+
         if (currentIdentity !== modelIdentity) {
           throw new KnowledgeError('The embedding model changed during ingestion. Retry the article.', 503)
         }
+
         const id = await store.save(document, chunks, embeddings, modelIdentity)
         return { id, chunkCount: chunks.length }
       } finally {

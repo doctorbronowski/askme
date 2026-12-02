@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FieldPacket, RowDataPacket } from 'mysql2'
+import type { EmbeddingProvider } from './embeddingService.ts'
 import {
   createMysqlRetrievalStore, createRetrievalService, MAX_CONTEXT_BYTES, MAX_RETRIEVAL_BYTES,
   MAX_RETRIEVAL_CHUNKS, MAX_RESULTS, MIN_SIMILARITY, type StoredChunk,
@@ -13,10 +14,40 @@ const chunk = (id: number, score = 0.9): StoredChunk => ({
   chunkId: id, documentId: id, chunkIndex: 0, content: `Article ${id}`, embedding: vector(score),
   embeddingModel: model, embeddingDimensions: 768, title: `Title ${id}`, sourceUrl: null, publishedAt: null,
 })
-const service = (chunks: StoredChunk[]) => createRetrievalService({
+
+class TestEmbeddingProvider implements EmbeddingProvider {
+  async identity(): Promise<string> {
+    return model
+  }
+
+  async embed(): Promise<number[]> {
+    return query
+  }
+
+  async batchEmbed(texts: string[]): Promise<number[][]> {
+    return texts.map(() => query)
+  }
+}
+
+class ChangingModelProvider implements EmbeddingProvider {
+  calls = 0
+
+  async identity(): Promise<string> {
+    return this.calls++ ? 'changed' : model
+  }
+
+  async embed(): Promise<number[]> {
+    return query
+  }
+
+  async batchEmbed(texts: string[]): Promise<number[][]> {
+    return texts.map(() => query)
+  }
+}
+
+const service = (chunks: StoredChunk[], provider?: EmbeddingProvider) => createRetrievalService({
   store: { async load() { return chunks } },
-  embed: async () => query,
-  getModelIdentity: async () => model,
+  provider: provider || new TestEmbeddingProvider(),
 })
 
 describe('semantic retrieval', () => {
@@ -64,15 +95,25 @@ describe('semantic retrieval', () => {
   })
 
   it('surfaces embedding, database and changing-model failures without returning partial results', async () => {
+    const provider = new ChangingModelProvider()
     const changed = createRetrievalService({
-      getModelIdentity: (() => { let calls = 0; return async () => calls++ ? 'changed' : model })(),
-      embed: async () => query,
       store: { async load() { throw new Error('must not load') } },
+      provider,
     })
     await assert.rejects(changed.retrieve('question'), /model changed/)
-    const badQuery = createRetrievalService({ getModelIdentity: async () => model, embed: async () => [0], store: { async load() { return [] } } })
+    const badQuery = createRetrievalService({
+      store: { async load() { return [] } },
+      provider: new class implements EmbeddingProvider {
+        async identity() { return model }
+        async embed() { return [0] }
+        async batchEmbed() { return [[0]] }
+      }(),
+    })
     await assert.rejects(badQuery.retrieve('question'), /Query embedding is invalid/)
-    const brokenStore = createRetrievalService({ getModelIdentity: async () => model, embed: async () => query, store: { async load() { throw new Error('database offline') } } })
+    const brokenStore = createRetrievalService({
+      store: { async load() { throw new Error('database offline') } },
+      provider: new TestEmbeddingProvider(),
+    })
     await assert.rejects(brokenStore.retrieve('question'), /database offline/)
   })
 })
