@@ -13,3 +13,21 @@ export function currentRoute(): string {
   const route = pathname.startsWith(base) ? pathname.slice(base.length) : pathname
   return route.replace(/\/+$/, '') || '/'
 }
+
+export interface Capabilities {
+  ragAvailable: boolean
+  ragUnavailableReason: string | null
+  embeddingProvider?: 'ollama' | 'gemini'
+}
+
+export async function fetchCapabilities(): Promise<Capabilities> {
+  const response = await fetch(apiUrl('capabilities'))
+  if (!response.ok) {
+    return {
+      ragAvailable: false,
+      ragUnavailableReason: 'Failed to check capabilities.',
+    }
+  }
+  return response.json()
+}
+

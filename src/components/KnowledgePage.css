@@ -1,0 +1,148 @@
+.knowledge-content {
+  width: min(100% - 40px, 760px);
+  margin: 0 auto;
+  padding: 64px 0 80px;
+}
+
+.knowledge-panel {
+  margin-top: 24px;
+  padding: clamp(20px, 4vw, 30px);
+  border: 1px solid #e6e9e3;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 18px 55px rgba(39, 57, 39, 0.06);
+}
+
+.knowledge-panel h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.knowledge-panel p,
+.knowledge-help,
+.knowledge-list span {
+  color: #647269;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.knowledge-panel fieldset {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+
+.knowledge-panel label {
+  margin-top: 8px;
+  font-weight: 650;
+}
+
+.knowledge-panel input:not([type="checkbox"]),
+.knowledge-panel textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #cbd9bf;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+}
+
+.knowledge-panel textarea {
+  resize: vertical;
+}
+
+.knowledge-panel .knowledge-checkbox {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 400;
+}
+
+.knowledge-panel button {
+  padding: 9px 14px;
+  border: 1px solid #355d3d;
+  border-radius: 8px;
+  background: #355d3d;
+  color: #fff;
+  cursor: pointer;
+  font: inherit;
+}
+
+.knowledge-panel button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.knowledge-panel .knowledge-secondary,
+.knowledge-panel .knowledge-danger {
+  background: #fff;
+  color: #355d3d;
+}
+
+.knowledge-panel .knowledge-danger {
+  border-color: #9c3e3e;
+  color: #9c3e3e;
+}
+
+.knowledge-panel .knowledge-error {
+  color: #9c3030;
+}
+
+.knowledge-panel .knowledge-notice {
+  color: #355d3d;
+}
+
+.knowledge-list {
+  padding: 0;
+  list-style: none;
+}
+
+.knowledge-list li,
+.knowledge-detail-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.knowledge-list li {
+  padding: 16px 0;
+  border-bottom: 1px solid #e6e9e3;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-actions,
+.knowledge-pagination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.knowledge-pagination {
+  justify-content: space-between;
+  margin-top: 18px;
+}
+
+.knowledge-detail {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e6e9e3;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-detail h3 {
+  margin: 0;
+}
+
+.knowledge-article-text {
+  max-height: 500px;
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}

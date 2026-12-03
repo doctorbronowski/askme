@@ -1,0 +1,405 @@
+import type { Pool } from 'mysql2/promise'
+import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
+import { chunkText } from './chunkingService.ts'
+import { createKnowledgePool } from './database.ts'
+import { configuredEmbeddingProvider, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
+
+export const MAX_DOCUMENT_BYTES = 100_000
+export const MAX_CHUNKS = 80
+export const MAX_DOCUMENTS = 20
+const MAX_CHUNK_BYTES = 32_000
+const MAX_EMBEDDING_TIME_MS = 300_000
+const LOCK_NAME = 'hypori_knowledge_ingestion'
+
+export class KnowledgeError extends Error {
+  status: number
+
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+export interface KnowledgeDocument {
+  title: string
+  content: string
+  sourceUrl: string | null
+  publishedAt: string | null
+}
+
+export function parseHttpUrl(value: string): URL {
+  if (value.length > 2048) throw new KnowledgeError('Source URL must be at most 2048 characters.')
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new KnowledgeError('Source URL must be a valid HTTP or HTTPS URL.')
+  }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw new KnowledgeError('Source URL must be an HTTP or HTTPS URL without credentials.')
+  }
+  if (url.href.length > 2048) throw new KnowledgeError('Source URL must be at most 2048 characters.')
+  return url
+}
+
+export function validateDocument(input: unknown): KnowledgeDocument {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    throw new KnowledgeError('A document object is required.')
+  }
+  const { title, content, sourceUrl, publishedAt } = input as Record<string, unknown>
+  if (typeof title !== 'string' || !title.trim() || Array.from(title.trim()).length > 255) {
+    throw new KnowledgeError('Title is required and must be at most 255 characters.')
+  }
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new KnowledgeError('Article content is required.')
+  }
+  if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) {
+    throw new KnowledgeError(`Article content must be at most ${MAX_DOCUMENT_BYTES} UTF-8 bytes.`, 413)
+  }
+  let normalizedUrl: string | null = null
+  if (sourceUrl !== undefined && sourceUrl !== null && sourceUrl !== '') {
+    if (typeof sourceUrl !== 'string') throw new KnowledgeError('Source URL must be a string.')
+    normalizedUrl = parseHttpUrl(sourceUrl.trim()).href
+  }
+  let date: string | null = null
+  if (publishedAt !== undefined && publishedAt !== null && publishedAt !== '') {
+    if (typeof publishedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(publishedAt)) {
+      throw new KnowledgeError('Publication date must be a valid YYYY-MM-DD date.')
+    }
+    const parsed = new Date(`${publishedAt}T00:00:00Z`)
+    if (Number(publishedAt.slice(0, 4)) < 1000 || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== publishedAt) {
+      throw new KnowledgeError('Publication date must be a valid YYYY-MM-DD date.')
+    }
+    date = publishedAt
+  }
+  return { title: title.trim(), content, sourceUrl: normalizedUrl, publishedAt: date }
+}
+
+export interface KnowledgeStore {
+  save(document: KnowledgeDocument, chunks: string[], embeddings: number[][], modelIdentity: string): Promise<number>
+}
+
+interface CountRow extends RowDataPacket {
+  count: number
+}
+interface LockRow extends RowDataPacket {
+  acquired: number | null
+}
+interface ModelRow extends RowDataPacket {
+  embedding_model: string
+  embedding_dimensions: number
+}
+
+interface KnowledgeConnection {
+  query<T extends RowDataPacket[]>(sql: string, values?: string[]): Promise<[T, FieldPacket[]]>
+  execute<T extends ResultSetHeader = ResultSetHeader>(sql: string, values: (string | number | null)[]): Promise<[T, FieldPacket[]]>
+  beginTransaction(): Promise<void>
+  commit(): Promise<void>
+  rollback(): Promise<void>
+  release(): void
+  destroy(): void
+}
+
+export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Promise<KnowledgeConnection> }): KnowledgeStore {
+  return {
+    async save(document, chunks, embeddings, modelIdentity) {
+      const connection = await getPool().getConnection()
+      let locked = false
+      let transaction = false
+      let destroyed = false
+      let failed = false
+      let failure: unknown
+      let documentId: number | undefined
+      try {
+        const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, 5) AS acquired', [LOCK_NAME])
+        if (lockRows[0]?.acquired !== 1) {
+          throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
+        }
+        locked = true
+        await connection.beginTransaction()
+        transaction = true
+        const [rows] = await connection.query<CountRow[]>('SELECT COUNT(*) AS count FROM knowledge_documents')
+        if (rows[0].count >= MAX_DOCUMENTS) {
+          throw new KnowledgeError(`The knowledge collection is limited to ${MAX_DOCUMENTS} articles.`, 409)
+        }
+        const [models] = await connection.query<ModelRow[]>(
+          'SELECT DISTINCT embedding_model, embedding_dimensions FROM knowledge_chunks LIMIT 2',
+        )
+        if (models.some((model) => model.embedding_model !== modelIdentity || model.embedding_dimensions !== EMBEDDING_DIMENSIONS)) {
+          throw new KnowledgeError('Stored embeddings use a different or unverified model version. Re-embed the collection before adding articles.', 409)
+        }
+        const [result] = await connection.execute<ResultSetHeader>(
+          'INSERT INTO knowledge_documents (title, content, source_url, published_at) VALUES (?, ?, ?, ?)',
+          [document.title, document.content, document.sourceUrl, document.publishedAt],
+        )
+        for (let index = 0; index < chunks.length; index++) {
+          await connection.execute(
+            `INSERT INTO knowledge_chunks
+             (document_id, chunk_index, content, embedding, embedding_model, embedding_dimensions)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [result.insertId, index, chunks[index], JSON.stringify(embeddings[index]), modelIdentity, EMBEDDING_DIMENSIONS],
+          )
+        }
+        await connection.commit()
+        transaction = false
+        documentId = result.insertId
+      } catch (error) {
+        failed = true
+        failure = error
+        if (transaction) {
+          try {
+            await connection.rollback()
+          } catch (rollbackError) {
+            connection.destroy()
+            destroyed = true
+            locked = false
+            failure = new AggregateError([error, rollbackError], 'Knowledge transaction failed and rollback could not be confirmed.')
+          }
+        }
+      }
+      if (locked) {
+        try {
+          const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
+          if (rows[0]?.acquired !== 1) throw new Error('Could not release knowledge ingestion lock.')
+        } catch (error) {
+          connection.destroy()
+          destroyed = true
+          failure = failed
+            ? new AggregateError([failure, error], 'Knowledge ingestion failed and lock release could not be confirmed.')
+            : new Error('Knowledge lock release failed; the article may have been saved.', { cause: error })
+          failed = true
+        }
+      }
+      if (!destroyed) connection.release()
+      if (failed) throw failure
+      if (documentId === undefined) throw new Error('Knowledge insertion returned no document ID.')
+      return documentId
+    },
+  }
+}
+
+export function createKnowledgeService(options: {
+  store?: KnowledgeStore
+  provider?: EmbeddingProvider
+  getCollectionEmbeddingModel?: () => Promise<string | null>
+} = {}) {
+  let pool: Pool | undefined
+  const store = options.store ?? createMysqlKnowledgeStore(() => {
+    pool ??= createKnowledgePool()
+    return pool
+  })
+
+  let cachedProvider: EmbeddingProvider | undefined
+  let providerError: Error | undefined
+
+  async function getProvider(): Promise<EmbeddingProvider> {
+    if (cachedProvider) return cachedProvider
+    if (providerError) throw providerError
+
+    try {
+      if (options.provider) {
+        cachedProvider = options.provider
+      } else {
+        const collectionModel = options.getCollectionEmbeddingModel
+          ? await options.getCollectionEmbeddingModel()
+          : null
+        cachedProvider = resolveEmbeddingProvider(collectionModel, {
+          ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
+          geminiApiKey: process.env.GEMINI_API_KEY,
+          preferredProvider: configuredEmbeddingProvider(),
+        })
+      }
+      return cachedProvider
+    } catch (error) {
+      providerError = error instanceof Error ? error : new Error(String(error))
+      throw providerError
+    }
+  }
+
+  let busy = false
+  return {
+    async ingest(input: unknown) {
+      const document = validateDocument(input)
+      const chunks = chunkText(document.content)
+      if (chunks.length > MAX_CHUNKS) {
+        throw new KnowledgeError(`Article exceeds the limit of ${MAX_CHUNKS} chunks.`, 413)
+      }
+      if (chunks.some((chunk) => Buffer.byteLength(chunk, 'utf8') > MAX_CHUNK_BYTES)) {
+        throw new KnowledgeError(`An article chunk exceeds ${MAX_CHUNK_BYTES} UTF-8 bytes.`, 413)
+      }
+      if (busy) throw new KnowledgeError('Another article is being ingested. Please try again.', 503)
+      busy = true
+      try {
+        const provider = await getProvider()
+        const embeddings: number[][] = []
+        const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+
+        let modelIdentity: string
+        try {
+          modelIdentity = await provider.identity()
+        } catch {
+          console.error('Knowledge embedding model lookup failed.')
+          throw new KnowledgeError('Cannot identify the embedding model. Check that your embedding provider is configured and accessible.', 503)
+        }
+
+        for (const chunk of chunks) {
+          const remaining = deadline - performance.now()
+          if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
+          try {
+            embeddings.push(await provider.embed(chunk, 'document', { timeoutMs: Math.min(60_000, remaining) }))
+          } catch {
+            console.error('Knowledge embedding generation failed.')
+            throw new KnowledgeError('Embedding failed. Check your embedding provider and try again.', 503)
+          }
+        }
+
+        const remaining = deadline - performance.now()
+        if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
+
+        let currentIdentity: string
+        try {
+          currentIdentity = await provider.identity()
+        } catch {
+          console.error('Knowledge embedding model lookup failed.')
+          throw new KnowledgeError('Cannot confirm the embedding model version.', 503)
+        }
+
+        if (currentIdentity !== modelIdentity) {
+          throw new KnowledgeError('The embedding model changed during ingestion. Retry the article.', 503)
+        }
+
+        const id = await store.save(document, chunks, embeddings, modelIdentity)
+        return { id, chunkCount: chunks.length }
+      } finally {
+        busy = false
+      }
+    },
+
+    async reembed(targetModel: 'ollama' | 'gemini') {
+      if (busy) throw new KnowledgeError('Another operation is in progress. Please try again.', 503)
+      busy = true
+      try {
+        const connection = await (pool ?? createKnowledgePool()).getConnection()
+        let locked = false
+        let transaction = false
+        let destroyed = false
+
+        try {
+          // Acquire lock
+          const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, 5) AS acquired', [LOCK_NAME])
+          if (lockRows[0]?.acquired !== 1) {
+            throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
+          }
+          locked = true
+
+          await connection.beginTransaction()
+          transaction = true
+
+          // Get all chunks and their contents
+          const [chunks] = await connection.query<
+            Array<
+              RowDataPacket & {
+                id: number
+                content: string
+              }
+            >
+          >('SELECT id, content FROM knowledge_chunks ORDER BY document_id, chunk_index')
+
+          if (chunks.length === 0) {
+            throw new KnowledgeError('The knowledge collection is empty.', 409)
+          }
+
+          // Resolve target provider
+          const targetProvider = resolveEmbeddingProvider(
+            targetModel === 'ollama' ? 'nomic-embed-text@dummy' : 'gemini-embedding-001@768',
+          )
+
+          let targetIdentity: string
+          try {
+            targetIdentity = await targetProvider.identity()
+          } catch {
+            console.error('Knowledge re-embed target model lookup failed.')
+            throw new KnowledgeError(`Cannot identify the target embedding model. Check that ${targetModel} is configured and accessible.`, 503)
+          }
+
+          // Embed all chunks with target provider
+          const textContents = chunks.map((chunk) => chunk.content)
+          const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+          const remaining = deadline - performance.now()
+
+          if (remaining <= 0) throw new KnowledgeError('Re-embed exceeded the time limit.', 503)
+
+          let newEmbeddings: number[][]
+          try {
+            newEmbeddings = await targetProvider.batchEmbed(textContents, 'document', {
+              timeoutMs: Math.min(remaining, 300_000),
+            })
+          } catch (embedError) {
+            console.error('Knowledge re-embed generation failed.')
+            const reason = embedError instanceof Error ? embedError.message : String(embedError)
+            throw new KnowledgeError(`Re-embedding failed: ${reason}`, 503)
+          }
+
+          // Verify identity consistency after embedding
+          let currentIdentity: string
+          try {
+            currentIdentity = await targetProvider.identity()
+          } catch {
+            console.error('Knowledge re-embed model verification failed.')
+            throw new KnowledgeError('Cannot confirm the target embedding model version.', 503)
+          }
+
+          if (currentIdentity !== targetIdentity) {
+            throw new KnowledgeError('The embedding model changed during re-embedding. Retry the operation.', 503)
+          }
+
+          // Update all chunks in a single transaction
+          for (let i = 0; i < chunks.length; i++) {
+            await connection.execute(
+              `UPDATE knowledge_chunks 
+               SET embedding = ?, embedding_model = ?, embedding_dimensions = ?
+               WHERE id = ?`,
+              [JSON.stringify(newEmbeddings[i]), targetIdentity, EMBEDDING_DIMENSIONS, chunks[i].id],
+            )
+          }
+
+          // Update all documents' embedding_model field
+          await connection.execute('UPDATE knowledge_documents SET embedding_model = ?', [targetIdentity])
+
+          await connection.commit()
+          transaction = false
+
+          return { chunkCount: chunks.length, newModel: targetIdentity }
+        } catch (error) {
+          if (transaction) {
+            try {
+              await connection.rollback()
+            } catch (rollbackError) {
+              connection.destroy()
+              destroyed = true
+              locked = false
+              throw new AggregateError([error, rollbackError], 'Re-embed transaction failed and rollback could not be confirmed.')
+            }
+          }
+          throw error
+        } finally {
+          if (locked) {
+            try {
+              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
+              if (rows[0]?.acquired !== 1) {
+                console.error('Could not release knowledge lock.')
+              }
+            } catch (error) {
+              connection.destroy()
+              destroyed = true
+              console.error('Knowledge lock release failed; collection integrity may be compromised.', error)
+            }
+          }
+          if (!destroyed) connection.release()
+        }
+      } finally {
+        busy = false
+      }
+    },
+  }
+}

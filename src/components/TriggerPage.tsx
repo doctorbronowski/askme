@@ -13,6 +13,8 @@ const TRIGGER_QUESTIONS = [
 interface AnswerResponse {
   answer?: unknown
   error?: unknown
+  details?: unknown
+  diagnostics?: unknown
 }
 
 function TriggerPage() {
@@ -79,7 +81,7 @@ function TriggerPage() {
   return (
     <main className="trigger-page">
       <SiteNav current="trigger" />
-      <section className="trigger-content" aria-label="Trigger">
+      <section className="trigger-content" aria-label="Auto Input">
         <ProviderSelector
           value={provider}
           disabled={isLoading}
@@ -93,6 +95,7 @@ function TriggerPage() {
           }}
         />
 
+        <p className="trigger-prompt">Press a button to get an associated response</p>
         <fieldset className="trigger-buttons">
           <legend className="visually-hidden">Preset questions</legend>
           {TRIGGER_QUESTIONS.map(({ label, question }) => (
@@ -109,7 +112,7 @@ function TriggerPage() {
                   Asking...
                 </>
               ) : (
-                label
+                question
               )}
             </button>
           ))}
@@ -122,15 +125,11 @@ function TriggerPage() {
           aria-busy={isLoading}
         >
           {!selectedQuestion && (
-            <p className="trigger-empty">Your question and answer will appear here.</p>
+            <p className="trigger-empty">Your answer will appear here.</p>
           )}
 
           {selectedQuestion && (
             <>
-              <div className="trigger-question">
-                <span className="user-label">QUESTION</span>
-                <p>{selectedQuestion}</p>
-              </div>
               {isLoading && (
                 <div className="trigger-answer trigger-loading" role="status">
                   <span className="response-icon" aria-hidden="true">

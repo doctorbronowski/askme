@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createFAQApp } from './app.ts'
+import { timeoutSetting } from './knowledgeTimeouts.ts'
 import { OllamaProvider } from './ollamaProvider.ts'
 import { createProviders } from './providers.ts'
 
@@ -11,7 +12,9 @@ const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'llama3.2'
 const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 60_000)
 
-const provider = new OllamaProvider(ollamaBaseUrl, ollamaModel, ollamaTimeoutMs)
+const knowledgeTimeoutMs = timeoutSetting(process.env.KNOWLEDGE_OLLAMA_TIMEOUT_MS, 60_000, 'KNOWLEDGE_OLLAMA_TIMEOUT_MS')
+const requestTimeoutMs = timeoutSetting(process.env.KNOWLEDGE_REQUEST_TIMEOUT_MS, 75_000, 'KNOWLEDGE_REQUEST_TIMEOUT_MS')
+const provider = new OllamaProvider(ollamaBaseUrl, ollamaModel, ollamaTimeoutMs, knowledgeTimeoutMs)
 // Ollama cannot run on the production host, so only hosted providers are offered there.
 const providers = createProviders(provider, ollamaModel, process.env).filter(
   (entry) => !production || !entry.local,
@@ -41,6 +44,12 @@ const app = createFAQApp({
         limit: Number(process.env.ANSWER_RATE_LIMIT ?? 10),
       }
     : undefined,
+  knowledgeRequestTimeoutMs: requestTimeoutMs,
+  knowledgeAuth: process.env.KNOWLEDGE_ADMIN_PASSWORD ? {
+    password: process.env.KNOWLEDGE_ADMIN_PASSWORD,
+    sessionSecret: process.env.KNOWLEDGE_ADMIN_SESSION_SECRET,
+    sessionHoursMs: Number(process.env.KNOWLEDGE_ADMIN_SESSION_HOURS ?? 8) * 60 * 60 * 1000,
+  } : undefined,
   async checkHealth() {
     if (production) return providers.some((entry) => entry.provider !== null)
     const controller = new AbortController()

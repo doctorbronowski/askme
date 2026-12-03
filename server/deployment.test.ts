@@ -35,6 +35,10 @@ describe('production hosting options', () => {
       release: 'a'.repeat(40),
       staticDirectory: directory,
       answerRateLimit: { windowMs: 60_000, limit: 2 },
+      knowledgeAuth: {
+        password: 'test-password',
+        sessionSecret: 'x'.repeat(32),
+      },
     })
     server = app.listen(0, '127.0.0.1')
     await new Promise<void>((resolve) => server.once('listening', resolve))
@@ -52,6 +56,48 @@ describe('production hosting options', () => {
     for (const prefix of ['/askme', '']) {
       const response = await fetch(`${baseUrl}${prefix}/api/providers`)
       assert.equal(response.status, 200)
+    }
+  })
+
+  it('serves protected knowledge routes with their larger body limit under either prefix', async () => {
+    for (const prefix of ['/askme', '']) {
+      const url = `${baseUrl}${prefix}/api/knowledge/documents`
+      assert.equal((await fetch(url)).status, 403)
+      
+      // POST without session returns 401 (not authenticated)
+      const noAuth = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hypori-Request': '1' },
+        body: JSON.stringify({ content: 'a'.repeat(70_000) }),
+      })
+      assert.equal(noAuth.status, 401)
+      
+      // After unlocking, validation errors should return 400
+      const unlockRes = await fetch(`${baseUrl}${prefix}/api/knowledge/auth/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'test-password' }),
+      })
+      const setCookieHeader = unlockRes.headers.get('set-cookie')
+      if (!setCookieHeader) {
+        throw new Error('No Set-Cookie header in auth response')
+      }
+      // Extract just the cookie name=value part (before the first semicolon)
+      const cookie = setCookieHeader.split(';')[0]
+      
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 
+          'Content-Type': 'application/json', 
+          'X-Hypori-Request': '1',
+          'Cookie': cookie
+        },
+        body: JSON.stringify({ content: 'a'.repeat(70_000) }),
+      })
+      assert.equal(response.status, 400)
+      assert.deepEqual(await response.json(), {
+        error: 'Title is required and must be at most 255 characters.',
+      })
     }
   })
 
