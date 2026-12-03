@@ -267,6 +267,10 @@ export function createFAQApp({
 
     console.error(`[/api/answer] useKnowledge=${useKnowledge} question=${typeof question} provider=${requestedProvider}`)
 
+    if (useKnowledge) {
+      console.error(`[DEBUG] Env check: DB_USER=${typeof process.env.DB_USER}, DB_PASSWORD=${typeof process.env.DB_PASSWORD}, GEMINI_API_KEY=${typeof process.env.GEMINI_API_KEY}, OLLAMA_BASE_URL=${process.env.OLLAMA_BASE_URL}`)
+    }
+
     if (typeof question !== 'string' || question.trim().length === 0) {
       response.status(400).json({
         error: 'Question is required.',
@@ -422,7 +426,11 @@ export function createFAQApp({
             console.error('Knowledge request timed out during retrieval.')
             response.status(504).json({ error: 'The knowledge request timed out while searching the collection.' })
           } else {
-            console.error('Knowledge retrieval failed:', error instanceof Error ? error.message : String(error))
+            const errorMsg = error instanceof Error ? error.message : String(error)
+            const errorStack = error instanceof Error ? error.stack : ''
+            console.error('Knowledge retrieval failed:', errorMsg)
+            console.error('Error stack:', errorStack)
+            console.error('Full error object:', error)
             response.status(error instanceof KnowledgeError ? error.status : 503).json({
               error: error instanceof KnowledgeError
                 ? error.message
