@@ -1,6 +1,7 @@
 export const EMBEDDING_DIMENSIONS = 768
 export const OLLAMA_MODEL_NAME = 'nomic-embed-text'
-export const GEMINI_MODEL_ID = 'gemini-embedding-001@768'
+export const GEMINI_API_MODEL = 'gemini-embedding-001'
+export const GEMINI_MODEL_ID = `${GEMINI_API_MODEL}@768`
 
 export type EmbeddingKind = 'query' | 'document'
 
@@ -229,12 +230,12 @@ export async function getGeminiEmbedding(
     let response: Response
     try {
       response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_API_MODEL}:embedContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            model: 'models/embedding-001',
+            model: `models/${GEMINI_API_MODEL}`,
             content: { parts: [{ text }] },
             outputDimensionality: EMBEDDING_DIMENSIONS,
             taskType,
@@ -312,7 +313,7 @@ export async function getGeminiBatchEmbedding(
   try {
     const taskType = kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT'
     const requests = texts.map((text) => ({
-      model: 'models/embedding-001',
+      model: `models/${GEMINI_API_MODEL}`,
       content: { parts: [{ text }] },
       outputDimensionality: EMBEDDING_DIMENSIONS,
       taskType,
@@ -321,7 +322,7 @@ export async function getGeminiBatchEmbedding(
     let response: Response
     try {
       response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/batchEmbedContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_API_MODEL}:batchEmbedContents?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
