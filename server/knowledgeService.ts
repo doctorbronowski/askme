@@ -203,7 +203,12 @@ export function createKnowledgeService(options: {
         const collectionModel = options.getCollectionEmbeddingModel
           ? await options.getCollectionEmbeddingModel()
           : null
-        cachedProvider = resolveEmbeddingProvider(collectionModel)
+        const preferred = process.env.KNOWLEDGE_EMBEDDING_PROVIDER
+        cachedProvider = resolveEmbeddingProvider(collectionModel, {
+          ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
+          geminiApiKey: process.env.GEMINI_API_KEY,
+          preferredProvider: preferred === 'ollama' || preferred === 'gemini' ? preferred : undefined,
+        })
       }
       return cachedProvider
     } catch (error) {
