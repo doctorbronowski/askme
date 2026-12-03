@@ -140,17 +140,23 @@ export async function getOllamaEmbedding(
   const timeout = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
-    const response = await fetch(`${baseUrl}/api/embed`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: OLLAMA_MODEL_NAME,
-        input: `${kind === 'query' ? 'search_query: ' : 'search_document: '}${text}`,
-        truncate: false,
-      }),
-      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
-      redirect: 'error',
-    })
+    let response: Response
+    try {
+      response = await fetch(`${baseUrl}/api/embed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: OLLAMA_MODEL_NAME,
+          input: `${kind === 'query' ? 'search_query: ' : 'search_document: '}${text}`,
+          truncate: false,
+        }),
+        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+        redirect: 'error',
+      })
+    } catch (fetchError) {
+      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
+      throw new Error(`Ollama embedding request failed: ${msg}`)
+    }
     if (!response.ok) {
       throw new Error(`Ollama embedding request failed with HTTP ${response.status}.`)
     }
