@@ -93,6 +93,8 @@ function KnowledgePage() {
   const [isUnlocked, setIsUnlocked] = useState(false)
   const [unlockPassword, setUnlockPassword] = useState('')
   const [unlockError, setUnlockError] = useState('')
+  const [reembedNotice, setReembedNotice] = useState('')
+  const [reembedding, setReembedding] = useState(false)
 
   // Reload the current page after a mutation or an explicit refresh.
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision triggers a reload.
@@ -216,6 +218,26 @@ function KnowledgePage() {
     }
   }
 
+  async function reembedWithGemini() {
+    if (actionBusy || !window.confirm('Re-embed every chunk in the collection with Gemini? This replaces the stored embeddings.')) return
+    setActionBusy(true)
+    setReembedding(true)
+    setActionError('')
+    setReembedNotice('')
+    try {
+      const result = await knowledgeRequest('/reembed', { method: 'POST', body: JSON.stringify({ target: 'gemini' }) })
+      if (!isRecord(result) || !Number.isSafeInteger(result.chunkCount) || typeof result.newModel !== 'string') {
+        throw new Error('The re-embed response was invalid. Check the collection before retrying.')
+      }
+      setReembedNotice(`Re-embedded ${result.chunkCount} chunks with ${result.newModel}.`)
+    } catch (error) {
+      setActionError(message(error))
+    } finally {
+      setActionBusy(false)
+      setReembedding(false)
+    }
+  }
+
   const selectedUrl = selected && safeSourceUrl(selected.sourceUrl)
   const pages = list ? Math.max(1, Math.ceil(list.total / list.pageSize)) : 1
 
@@ -223,7 +245,7 @@ function KnowledgePage() {
     event.preventDefault()
     setUnlockError('')
     try {
-      const response = await fetch(apiUrl('knowledge/session'), {
+      const response = await fetch(apiUrl('knowledge/auth/unlock'), {
         method: 'POST',
         headers: {
           'X-Hypori-Request': '1',
@@ -288,7 +310,10 @@ function KnowledgePage() {
         {!capabilitiesLoading && capabilities.ragAvailable && isUnlocked && (
           <section className="knowledge-panel" style={{ backgroundColor: '#e8f5e9' }}>
             <p style={{ color: '#2e7d32' }}>✓ Knowledge library unlocked</p>
-            <button type="button" className="knowledge-secondary" onClick={() => setIsUnlocked(false)}>Lock</button>
+            <button type="button" className="knowledge-secondary" onClick={() => {
+              void fetch(apiUrl('knowledge/auth/lock'), { method: 'POST' }).catch(() => undefined)
+              setIsUnlocked(false)
+            }}>Lock</button>
           </section>
         )}
         {!isUnlocked && capabilities.ragAvailable && (
@@ -341,7 +366,13 @@ function KnowledgePage() {
           {listLoading && <p role="status">Loading articles...</p>}
           {listError && <p className="knowledge-error" role="alert">{listError}</p>}
           {actionError && <p className="knowledge-error" role="alert">{actionError}</p>}
-          <button type="button" className="knowledge-secondary" onClick={() => setRevision((value) => value + 1)} disabled={listLoading}>Refresh</button>
+          {reembedNotice && <p className="knowledge-notice" role="status">{reembedNotice}</p>}
+          <div className="knowledge-actions">
+            <button type="button" className="knowledge-secondary" onClick={() => setRevision((value) => value + 1)} disabled={listLoading}>Refresh</button>
+            <button type="button" className="knowledge-secondary" onClick={reembedWithGemini} disabled={actionBusy}>
+              {reembedding ? 'Re-embedding...' : 'Re-embed with Gemini'}
+            </button>
+          </div>
           {!listLoading && !listError && list && (
             <>
               <p>{list.total} {list.total === 1 ? 'article' : 'articles'} in the collection.</p>

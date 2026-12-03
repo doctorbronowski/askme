@@ -99,7 +99,7 @@ export async function getOllamaModelIdentity(
   } catch (error) {
     if (options.signal?.aborted) options.signal.throwIfAborted()
     if (timeoutSignal.aborted) throw new Error('Ollama model lookup timed out.')
-    throw error
+    throw new Error(`Ollama model lookup failed at ${baseUrl}: ${describeFetchError(error)}`)
   }
   if (!response.ok) throw new Error(`Ollama model lookup failed with HTTP ${response.status}.`)
   let data: unknown
