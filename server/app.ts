@@ -268,7 +268,7 @@ export function createFAQApp({
     console.error(`[/api/answer] useKnowledge=${useKnowledge} question=${typeof question} provider=${requestedProvider}`)
 
     if (useKnowledge) {
-      console.error(`[DEBUG] Env check: DB_USER=${typeof process.env.DB_USER}, DB_PASSWORD=${typeof process.env.DB_PASSWORD}, GEMINI_API_KEY=${typeof process.env.GEMINI_API_KEY}, OLLAMA_BASE_URL=${process.env.OLLAMA_BASE_URL}`)
+      console.error(`[DEBUG] Env check: DB_USER=${!!process.env.DB_USER}, DB_PASSWORD=${!!process.env.DB_PASSWORD}, GEMINI_API_KEY=${!!process.env.GEMINI_API_KEY}, OLLAMA_BASE_URL=${process.env.OLLAMA_BASE_URL}`)
     }
 
     if (typeof question !== 'string' || question.trim().length === 0) {
