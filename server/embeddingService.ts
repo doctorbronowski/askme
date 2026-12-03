@@ -154,8 +154,7 @@ export async function getOllamaEmbedding(
         redirect: 'error',
       })
     } catch (fetchError) {
-      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
-      throw new Error(`Ollama embedding request failed: ${msg}`)
+      throw new Error(`Ollama embedding request failed: ${describeFetchError(fetchError)}`)
     }
     if (!response.ok) {
       throw new Error(`Ollama embedding request failed with HTTP ${response.status}.`)
@@ -191,6 +190,15 @@ export async function getOllamaEmbedding(
   } finally {
     clearTimeout(timeout)
   }
+}
+
+// Node's fetch reports "fetch failed" and hides the real reason (e.g. ENOTFOUND, ETIMEDOUT) in `cause`.
+function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const cause = error.cause
+  if (!(cause instanceof Error)) return error.message
+  const code = (cause as NodeJS.ErrnoException).code
+  return `${error.message} (${[code, cause.message].filter(Boolean).join(': ')})`
 }
 
 function l2Normalize(vector: number[]): number[] {
@@ -236,8 +244,7 @@ export async function getGeminiEmbedding(
         },
       )
     } catch (fetchError) {
-      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
-      throw new Error(`Gemini API request failed: ${msg}`)
+      throw new Error(`Gemini API request failed: ${describeFetchError(fetchError)}`)
     }
 
     if (response.status === 429) {
@@ -324,8 +331,7 @@ export async function getGeminiBatchEmbedding(
         },
       )
     } catch (fetchError) {
-      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
-      throw new Error(`Gemini batch API request failed: ${msg}`)
+      throw new Error(`Gemini batch API request failed: ${describeFetchError(fetchError)}`)
     }
 
     if (response.status === 429) {
