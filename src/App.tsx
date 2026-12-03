@@ -474,7 +474,7 @@ function Dashboard() {
       <SiteNav current="home" />
       <section className="dashboard-content" aria-label="Projects">
         <section className="project-list" aria-label="Projects">
-          <a className="project-card" href={appPath('askaway')}>
+          <a className="project-card" href={appPath('askme')}>
             <span className="project-icon" aria-hidden="true">
               ?
             </span>
@@ -536,7 +536,7 @@ function Dashboard() {
 function App() {
   const path = currentRoute()
 
-  if (path === '/askaway') {
+  if (path === '/askme') {
     return <AskAwayApp />
   }
 
