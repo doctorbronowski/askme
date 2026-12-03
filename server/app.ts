@@ -268,7 +268,7 @@ export function createFAQApp({
     console.error(`[/api/answer] useKnowledge=${useKnowledge} question=${typeof question} provider=${requestedProvider}`)
 
     if (useKnowledge) {
-      console.error(`[DEBUG] Knowledge request initiated`)
+      console.error(`[DEBUG] Env check: DB_USER=${typeof process.env.DB_USER}, GEMINI_API_KEY=${typeof process.env.GEMINI_API_KEY}, OLLAMA_BASE_URL=${process.env.OLLAMA_BASE_URL}`)
     }
 
     if (typeof question !== 'string' || question.trim().length === 0) {
