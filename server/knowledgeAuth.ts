@@ -72,7 +72,7 @@ export function validateAuthConfig(options: KnowledgeAuthOptions): {
 
 export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Router {
   const router = express.Router()
-  const { password, sessionSecret, sessionHoursMs = 8 * 60 * 60 * 1000, trustProxy = false, basePath = '' } = options
+  const { password, sessionSecret, sessionHoursMs = 8 * 60 * 60 * 1000, trustProxy, basePath = '' } = options
 
   const config = validateAuthConfig(options)
   if (!config.enabled) {
@@ -87,20 +87,17 @@ export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Ro
   }
 
   // Rate limiter for unlock attempts (5 per 15 minutes per IP)
-  // Use keyGenerator to respect X-Forwarded-For when behind a proxy
+  // When trustProxy is enabled via app.set('trust proxy'), express automatically handles X-Forwarded-For via req.ip
+  // The express-rate-limit library has strict IPv6 validation for custom keyGenerators, so we let it use the default
+  void trustProxy // Suppress unused variable warning (passed through options for consistency)
   const unlockLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     limit: 5,
     skip: (req) => req.method !== 'POST',
     standardHeaders: false,
     store: undefined,
-    keyGenerator: (req) => {
-      // If trustProxy is enabled and X-Forwarded-For is present, use that
-      if (trustProxy && req.get('x-forwarded-for')) {
-        return (req.get('x-forwarded-for') as string).split(',')[0].trim()
-      }
-      return req.ip || 'unknown'
-    },
+    // When trustProxy is enabled, express automatically handles X-Forwarded-For via req.ip
+    // The library validates custom keyGenerators strictly, so we let it use the default
     message: 'Too many unlock attempts. Please try again later.',
   })
 
