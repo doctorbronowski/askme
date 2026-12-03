@@ -218,14 +218,14 @@ function KnowledgePage() {
     }
   }
 
-  async function reembedWithGemini() {
-    if (actionBusy || !window.confirm('Re-embed every chunk in the collection with Gemini? This replaces the stored embeddings.')) return
+  async function reembedWithProvider(target: 'ollama' | 'gemini') {
+    if (actionBusy || !window.confirm(`Re-embed every chunk in the collection with ${target}? This replaces the stored embeddings.`)) return
     setActionBusy(true)
     setReembedding(true)
     setActionError('')
     setReembedNotice('')
     try {
-      const result = await knowledgeRequest('/reembed', { method: 'POST', body: JSON.stringify({ target: 'gemini' }) })
+      const result = await knowledgeRequest('/reembed', { method: 'POST', body: JSON.stringify({ target }) })
       if (!isRecord(result) || !Number.isSafeInteger(result.chunkCount) || typeof result.newModel !== 'string') {
         throw new Error('The re-embed response was invalid. Check the collection before retrying.')
       }
@@ -316,11 +316,6 @@ function KnowledgePage() {
             }}>Lock</button>
           </section>
         )}
-        {!isUnlocked && capabilities.ragAvailable && (
-          <section className="knowledge-panel" style={{ opacity: 0.6, pointerEvents: 'none' }}>
-            <p>Unlock the knowledge library to manage articles.</p>
-          </section>
-        )}
         {isUnlocked && (
           <>
         <section className="knowledge-panel" aria-labelledby="import-title">
@@ -361,18 +356,25 @@ function KnowledgePage() {
             </fieldset>
           </form>
         </section>
+        </>
+        )}
+        {capabilities.ragAvailable && (
         <section className="knowledge-panel" aria-labelledby="collection-title">
           <h2 id="collection-title">Your collection</h2>
           {listLoading && <p role="status">Loading articles...</p>}
           {listError && <p className="knowledge-error" role="alert">{listError}</p>}
           {actionError && <p className="knowledge-error" role="alert">{actionError}</p>}
-          {reembedNotice && <p className="knowledge-notice" role="status">{reembedNotice}</p>}
-          <div className="knowledge-actions">
-            <button type="button" className="knowledge-secondary" onClick={() => setRevision((value) => value + 1)} disabled={listLoading}>Refresh</button>
-            <button type="button" className="knowledge-secondary" onClick={reembedWithGemini} disabled={actionBusy}>
-              {reembedding ? 'Re-embedding...' : 'Re-embed with Gemini'}
-            </button>
-          </div>
+          {isUnlocked && reembedNotice && <p className="knowledge-notice" role="status">{reembedNotice}</p>}
+          {isUnlocked && (
+            <div className="knowledge-actions">
+              <button type="button" className="knowledge-secondary" onClick={() => setRevision((value) => value + 1)} disabled={listLoading}>Refresh</button>
+              {capabilities.embeddingProvider && (
+                <button type="button" className="knowledge-secondary" onClick={() => reembedWithProvider(capabilities.embeddingProvider as 'ollama' | 'gemini')} disabled={actionBusy}>
+                  {reembedding ? 'Re-embedding...' : `Re-embed with ${capabilities.embeddingProvider}`}
+                </button>
+              )}
+            </div>
+          )}
           {!listLoading && !listError && list && (
             <>
               <p>{list.total} {list.total === 1 ? 'article' : 'articles'} in the collection.</p>
@@ -383,7 +385,9 @@ function KnowledgePage() {
                     <div><strong>{document.title}</strong><br /><span>{document.chunkCount} chunks{document.publishedAt ? ` · ${document.publishedAt}` : ''}</span></div>
                     <div className="knowledge-actions">
                       <button type="button" className="knowledge-secondary" disabled={actionBusy} onClick={() => inspect(document.id)}>Inspect</button>
-                      <button type="button" className="knowledge-danger" disabled={actionBusy} onClick={() => remove(document)}>Delete</button>
+                      {isUnlocked && (
+                        <button type="button" className="knowledge-danger" disabled={actionBusy} onClick={() => remove(document)}>Delete</button>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -408,7 +412,6 @@ function KnowledgePage() {
             </article>
           )}
         </section>
-        </>
         )}
       </div>
     </main>

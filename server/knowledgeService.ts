@@ -2,7 +2,7 @@ import type { Pool } from 'mysql2/promise'
 import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
 import { chunkText } from './chunkingService.ts'
 import { createKnowledgePool } from './database.ts'
-import { EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
+import { configuredEmbeddingProvider, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
 
 export const MAX_DOCUMENT_BYTES = 100_000
 export const MAX_CHUNKS = 80
@@ -203,11 +203,10 @@ export function createKnowledgeService(options: {
         const collectionModel = options.getCollectionEmbeddingModel
           ? await options.getCollectionEmbeddingModel()
           : null
-        const preferred = process.env.KNOWLEDGE_EMBEDDING_PROVIDER
         cachedProvider = resolveEmbeddingProvider(collectionModel, {
           ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
           geminiApiKey: process.env.GEMINI_API_KEY,
-          preferredProvider: preferred === 'ollama' || preferred === 'gemini' ? preferred : undefined,
+          preferredProvider: configuredEmbeddingProvider(),
         })
       }
       return cachedProvider

@@ -11,7 +11,7 @@ import { OllamaKnowledgeTimeoutError } from './ollamaProvider.ts'
 import { localOllamaUrl } from './ollamaUrl.ts'
 import type { ProviderEntry } from './providers.ts'
 import { createRetrievalService } from './retrievalService.ts'
-import { resolveEmbeddingProvider } from './embeddingService.ts'
+import { configuredEmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
 import { createKnowledgePool } from './database.ts'
 
 /**
@@ -219,6 +219,7 @@ export function createFAQApp({
       response.json({
         ragAvailable,
         ragUnavailableReason,
+        embeddingProvider: configuredEmbeddingProvider(),
       })
     } catch (error) {
       console.error('[/api/capabilities] Outer error:', error instanceof Error ? error.message : String(error))

@@ -83,6 +83,15 @@ export function resolveEmbeddingProvider(
   return new OllamaEmbeddingProvider(options.ollamaBaseUrl)
 }
 
+// The provider new embeddings should use: KNOWLEDGE_EMBEDDING_PROVIDER, else Gemini when a key exists, else Ollama.
+export function configuredEmbeddingProvider(
+  env: { KNOWLEDGE_EMBEDDING_PROVIDER?: string; GEMINI_API_KEY?: string } = process.env,
+): 'ollama' | 'gemini' {
+  const preferred = env.KNOWLEDGE_EMBEDDING_PROVIDER
+  if (preferred === 'ollama' || preferred === 'gemini') return preferred
+  return env.GEMINI_API_KEY ? 'gemini' : 'ollama'
+}
+
 export async function getOllamaModelIdentity(
   options: { baseUrl?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<string> {

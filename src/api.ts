@@ -17,6 +17,7 @@ export function currentRoute(): string {
 export interface Capabilities {
   ragAvailable: boolean
   ragUnavailableReason: string | null
+  embeddingProvider?: 'ollama' | 'gemini'
 }
 
 export async function fetchCapabilities(): Promise<Capabilities> {
