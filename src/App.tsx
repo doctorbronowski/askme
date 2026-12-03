@@ -492,6 +492,7 @@ function Dashboard() {
               ↗
             </span>
           </a>
+          {import.meta.env.DEV && (
           <a className="project-card" href={appPath('trigger')}>
             <span className="project-icon trigger-project-icon" aria-hidden="true">
               ↗
@@ -510,6 +511,7 @@ function Dashboard() {
               ↗
             </span>
           </a>
+          )}
           <a className="project-card" href={appPath('knowledge')}>
             <span className="project-icon" aria-hidden="true">+</span>
             <span className="project-copy">

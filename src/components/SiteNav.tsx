@@ -12,7 +12,9 @@ function SiteNav({ current }: { current: 'home' | 'ask' | 'trigger' | 'knowledge
         </span>
         <a href={appPath('')} aria-current={current === 'home' ? 'page' : undefined}>Home</a>
         <a href={appPath('askaway')} aria-current={current === 'ask' ? 'page' : undefined}>Ask Me</a>
-        <a href={appPath('trigger')} aria-current={current === 'trigger' ? 'page' : undefined}>Auto Input</a>
+        {import.meta.env.DEV && (
+          <a href={appPath('trigger')} aria-current={current === 'trigger' ? 'page' : undefined}>Auto Input</a>
+        )}
         <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Library</a>
       </nav>
     </header>
