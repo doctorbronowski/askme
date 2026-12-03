@@ -8,13 +8,13 @@ export function createKnowledgePool(env: NodeJS.ProcessEnv = process.env) {
   if (!env.DB_USER || !env.DB_PASSWORD) {
     throw new Error('DB_USER and DB_PASSWORD must be configured for the knowledge database.')
   }
-  if (env.DB_NAME && env.DB_NAME !== 'hypori_knowledge') {
-    throw new Error('DB_NAME must be hypori_knowledge.')
+  if (!env.DB_NAME) {
+    throw new Error('DB_NAME must be configured for the knowledge database.')
   }
   return createPool({
     host: env.DB_HOST || '127.0.0.1',
     port,
-    database: 'hypori_knowledge',
+    database: env.DB_NAME,
     user: env.DB_USER,
     password: env.DB_PASSWORD,
     waitForConnections: true,

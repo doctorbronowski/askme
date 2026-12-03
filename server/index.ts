@@ -45,6 +45,11 @@ const app = createFAQApp({
       }
     : undefined,
   knowledgeRequestTimeoutMs: requestTimeoutMs,
+  knowledgeAuth: process.env.KNOWLEDGE_ADMIN_PASSWORD ? {
+    password: process.env.KNOWLEDGE_ADMIN_PASSWORD,
+    sessionSecret: process.env.KNOWLEDGE_ADMIN_SESSION_SECRET,
+    sessionHoursMs: Number(process.env.KNOWLEDGE_ADMIN_SESSION_HOURS ?? 8) * 60 * 60 * 1000,
+  } : undefined,
   async checkHealth() {
     if (production) return providers.some((entry) => entry.provider !== null)
     const controller = new AbortController()

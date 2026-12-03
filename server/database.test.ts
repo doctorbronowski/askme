@@ -5,8 +5,8 @@ import { createKnowledgePool } from './database.ts'
 describe('knowledge database pool', () => {
   it('validates credentials, target database and port without connecting', () => {
     assert.throws(() => createKnowledgePool({}), /DB_USER and DB_PASSWORD/)
-    assert.throws(() => createKnowledgePool({ DB_USER: 'demo', DB_PASSWORD: 'demo', DB_NAME: 'twc' }), /DB_NAME/)
-    assert.throws(() => createKnowledgePool({ DB_USER: 'demo', DB_PASSWORD: 'demo', DB_PORT: '70000' }), /DB_PORT/)
+    assert.throws(() => createKnowledgePool({ DB_USER: 'demo', DB_PASSWORD: 'demo' }), /DB_NAME/)
+    assert.throws(() => createKnowledgePool({ DB_USER: 'demo', DB_PASSWORD: 'demo', DB_NAME: 'twc', DB_PORT: '70000' }), /DB_PORT/)
   })
 
   it('surfaces connection failure', async () => {
@@ -15,6 +15,7 @@ describe('knowledge database pool', () => {
       DB_PORT: '1',
       DB_USER: 'test',
       DB_PASSWORD: 'test',
+      DB_NAME: 'test_db',
     })
     try {
       await assert.rejects(pool.query('SELECT 1'))
