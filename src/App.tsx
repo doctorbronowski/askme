@@ -14,6 +14,8 @@ interface AnswerResponse {
   error?: unknown
   status?: unknown
   sources?: unknown
+  details?: unknown
+  diagnostics?: unknown
 }
 
 interface KnowledgeSource {
@@ -91,11 +93,10 @@ async function requestAnswer(
   const result = parsed as AnswerResponse
 
   if (!response.ok) {
-    throw new Error(
-      typeof result.error === 'string'
-        ? result.error
-        : 'We could not get an answer. Please try again.',
-    )
+    const errorMsg = typeof result.error === 'string' ? result.error : 'We could not get an answer. Please try again.'
+    const details = typeof result.details === 'string' ? `\n\nDetails: ${result.details}` : ''
+    const diagnostics = typeof result.diagnostics === 'string' ? `\n\nDiagnostics: ${result.diagnostics}` : ''
+    throw new Error(errorMsg + details + diagnostics)
   }
 
   const answer = result.answer

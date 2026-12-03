@@ -431,10 +431,47 @@ export function createFAQApp({
             console.error('Knowledge retrieval failed:', errorMsg)
             console.error('Error stack:', errorStack)
             console.error('Full error object:', error)
+
+            // Gather diagnostics for the error response
+            const diagnostics: string[] = []
+            
+            // Test database connectivity
+            if (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string') {
+              try {
+                const pool = createKnowledgePool()
+                const connection = await pool.getConnection()
+                try {
+                  const [rows] = await (connection as any).query('SELECT COUNT(*) as count FROM knowledge_chunks')
+                  const count = (rows[0] as any)?.count ?? 0
+                  diagnostics.push(`Database: Connected. ${count} chunks in knowledge_chunks table.`)
+                } catch (dbErr) {
+                  diagnostics.push(`Database: Query failed - ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`)
+                } finally {
+                  connection.release()
+                }
+              } catch (dbErr) {
+                diagnostics.push(`Database: Connection failed - ${dbErr instanceof Error ? dbErr.message : String(dbErr)}`)
+              }
+            } else {
+              diagnostics.push('Database: Not configured (DB_USER or DB_PASSWORD missing)')
+            }
+
+            // Check embedding provider
+            diagnostics.push(`Embedding provider: ${process.env.KNOWLEDGE_EMBEDDING_PROVIDER ? 'Using ' + process.env.KNOWLEDGE_EMBEDDING_PROVIDER : 'Default (gemini)'}`)
+            if (process.env.GEMINI_API_KEY) {
+              diagnostics.push('Embedding: Gemini API key configured')
+            }
+            if (process.env.OLLAMA_BASE_URL) {
+              diagnostics.push(`Embedding: Ollama URL set to ${process.env.OLLAMA_BASE_URL}`)
+            }
+
+            const diagnosticMsg = diagnostics.join(' | ')
             response.status(error instanceof KnowledgeError ? error.status : 503).json({
               error: error instanceof KnowledgeError
                 ? error.message
                 : 'Could not search the knowledge collection. Check MySQL and the embedding model.',
+              details: errorMsg,
+              diagnostics: diagnosticMsg,
             })
           }
           return

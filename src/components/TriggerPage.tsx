@@ -13,6 +13,8 @@ const TRIGGER_QUESTIONS = [
 interface AnswerResponse {
   answer?: unknown
   error?: unknown
+  details?: unknown
+  diagnostics?: unknown
 }
 
 function TriggerPage() {
