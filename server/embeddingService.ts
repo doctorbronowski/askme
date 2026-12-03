@@ -212,21 +212,27 @@ export async function getGeminiEmbedding(
 
   try {
     const taskType = kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT'
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: 'models/embedding-001',
-          content: { parts: [{ text }] },
-          outputDimensionality: EMBEDDING_DIMENSIONS,
-          taskType,
-        }),
-        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
-        redirect: 'error',
-      },
-    )
+    let response: Response
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'models/embedding-001',
+            content: { parts: [{ text }] },
+            outputDimensionality: EMBEDDING_DIMENSIONS,
+            taskType,
+          }),
+          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+          redirect: 'error',
+        },
+      )
+    } catch (fetchError) {
+      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
+      throw new Error(`Gemini API request failed: ${msg}`)
+    }
 
     if (response.status === 429) {
       throw new Error('Gemini API rate limit exceeded. Please try again later.')
@@ -299,16 +305,22 @@ export async function getGeminiBatchEmbedding(
       taskType,
     }))
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/batchEmbedContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requests }),
-        signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
-        redirect: 'error',
-      },
-    )
+    let response: Response
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/batchEmbedContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requests }),
+          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+          redirect: 'error',
+        },
+      )
+    } catch (fetchError) {
+      const msg = fetchError instanceof Error ? fetchError.message : String(fetchError)
+      throw new Error(`Gemini batch API request failed: ${msg}`)
+    }
 
     if (response.status === 429) {
       throw new Error('Gemini API rate limit exceeded. Please try again later.')
