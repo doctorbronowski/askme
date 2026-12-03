@@ -102,16 +102,12 @@
   list-style: none;
 }
 
-.knowledge-list li,
-.knowledge-detail-heading {
+.knowledge-list li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.knowledge-list li {
   padding: 16px 0;
   border-bottom: 1px solid #e6e9e3;
   overflow-wrap: anywhere;
@@ -129,15 +125,67 @@
   margin-top: 18px;
 }
 
-.knowledge-detail {
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid #e6e9e3;
+.knowledge-modal {
+  box-sizing: border-box;
+  width: min(100% - 32px, 720px);
+  max-height: min(85vh, 760px);
+  padding: 0;
+  border: 1px solid #e6e9e3;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 28px 80px rgba(39, 57, 39, 0.28);
+  color: inherit;
+  overflow: hidden;
+}
+
+.knowledge-modal::backdrop {
+  background: rgba(31, 46, 34, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.knowledge-modal-body {
+  display: flex;
+  max-height: inherit;
+  flex-direction: column;
+  padding: clamp(20px, 4vw, 30px);
   overflow-wrap: anywhere;
 }
 
-.knowledge-detail h3 {
+.knowledge-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #e6e9e3;
+}
+
+.knowledge-modal-header h3 {
   margin: 0;
+  font-size: 22px;
+}
+
+.knowledge-modal-close {
+  flex-shrink: 0;
+  padding: 9px 14px;
+  border: 1px solid #355d3d;
+  border-radius: 8px;
+  background: #fff;
+  color: #355d3d;
+  cursor: pointer;
+  font: inherit;
+}
+
+.knowledge-modal-close:hover {
+  background: #355d3d;
+  color: #fff;
+}
+
+.knowledge-modal-meta {
+  margin: 12px 0 0;
+  color: #647269;
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .knowledge-article-text {
@@ -145,4 +193,16 @@
   overflow: auto;
   white-space: pre-wrap;
   line-height: 1.6;
+}
+
+.knowledge-modal .knowledge-article-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: 16px;
+  padding-right: 4px;
+}
+
+body:has(.knowledge-modal[open]) {
+  overflow: hidden;
 }

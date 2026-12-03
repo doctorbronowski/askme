@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiUrl, fetchCapabilities, type Capabilities } from '../api.ts'
 import { safeSourceUrl } from '../safeSourceUrl.ts'
 import SiteNav from './SiteNav.tsx'
@@ -68,6 +68,43 @@ function message(error: unknown): string {
   return error instanceof TypeError
     ? 'Could not reach the knowledge service. Check that the local app is running.'
     : error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+}
+
+function ArticleModal({ article, sourceHref, onClose }: {
+  article: DocumentDetail
+  sourceHref: string | null | undefined
+  onClose: () => void
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: backdrop click is a pointer convenience; Escape and the Close button cover keyboard users.
+    <dialog
+      ref={dialogRef}
+      className="knowledge-modal"
+      aria-labelledby="article-modal-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dialogRef.current?.close()
+      }}
+    >
+      <div className="knowledge-modal-body">
+        <div className="knowledge-modal-header">
+          <h3 id="article-modal-title">{article.title}</h3>
+          <button type="button" className="knowledge-modal-close" onClick={() => dialogRef.current?.close()}>Close</button>
+        </div>
+        <p className="knowledge-modal-meta">{article.chunkCount} chunks{article.publishedAt ? ` · Published ${article.publishedAt}` : ''}</p>
+        {sourceHref && <p className="knowledge-modal-meta"><a href={sourceHref} target="_blank" rel="noopener noreferrer">Open source</a></p>}
+        {article.sourceUrl && !sourceHref && <p className="knowledge-modal-meta">Source URL is not a valid HTTP(S) link.</p>}
+        <div className="knowledge-article-text">{article.content}</div>
+      </div>
+    </dialog>
+  )
 }
 
 function KnowledgePage() {
@@ -399,19 +436,10 @@ function KnowledgePage() {
               </nav>
             </>
           )}
-          {selected && (
-            <article className="knowledge-detail">
-              <div className="knowledge-detail-heading">
-                <h3>{selected.title}</h3>
-                <button type="button" className="knowledge-secondary" onClick={() => setSelected(null)}>Close</button>
-              </div>
-              <p>{selected.chunkCount} chunks{selected.publishedAt ? ` · Published ${selected.publishedAt}` : ''}</p>
-              {selectedUrl && <p><a href={selectedUrl} target="_blank" rel="noopener noreferrer">Open source</a></p>}
-              {selected.sourceUrl && !selectedUrl && <p>Source URL is not a valid HTTP(S) link.</p>}
-              <div className="knowledge-article-text">{selected.content}</div>
-            </article>
-          )}
         </section>
+        )}
+        {selected && (
+          <ArticleModal article={selected} sourceHref={selectedUrl} onClose={() => setSelected(null)} />
         )}
       </div>
     </main>
