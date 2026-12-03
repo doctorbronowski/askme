@@ -330,9 +330,10 @@ export function createKnowledgeService(options: {
             newEmbeddings = await targetProvider.batchEmbed(textContents, 'document', {
               timeoutMs: Math.min(remaining, 300_000),
             })
-          } catch {
+          } catch (embedError) {
             console.error('Knowledge re-embed generation failed.')
-            throw new KnowledgeError('Re-embedding failed. Check your embedding provider and try again.', 503)
+            const reason = embedError instanceof Error ? embedError.message : String(embedError)
+            throw new KnowledgeError(`Re-embedding failed: ${reason}`, 503)
           }
 
           // Verify identity consistency after embedding
