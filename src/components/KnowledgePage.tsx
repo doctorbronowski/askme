@@ -241,7 +241,8 @@ function KnowledgePage() {
       if (result !== null) throw new Error('The deletion response was invalid.')
       setSelected((current) => current?.id === document.id ? null : current)
       if (page > 1 && list?.documents.length === 1) setPage((value) => value - 1)
-      else setRevision((value) => value + 1)
+      // Always reload: the base summary's article count comes from the base list, not the page.
+      setRevision((value) => value + 1)
     } catch (error) {
       setActionError(`${message(error)} Refresh ${base.name} before retrying.`)
     } finally {
@@ -319,6 +320,32 @@ function KnowledgePage() {
     }
   }
 
+  // One selector, rendered in the editing panel once unlocked and in the article container while locked.
+  const baseSelector = base && (
+    <>
+      <label htmlFor="base-select">Choose a knowledge base</label>
+      <select
+        id="base-select"
+        className="knowledge-select"
+        value={base.slug}
+        disabled={switching}
+        aria-describedby="base-summary"
+        onChange={(event) => switchBase(event.target.value)}
+      >
+        {bases.map((candidate) => (
+          <option key={candidate.slug} value={candidate.slug}>{candidate.name}</option>
+        ))}
+      </select>
+      <p id="base-summary" className="knowledge-base-summary">
+        {base.documentCount.toLocaleString()} of {base.limits.maxDocuments.toLocaleString()} articles
+        {' · '}up to {base.limits.maxChunksPerDocument.toLocaleString()} chunks and {base.limits.maxDocumentBytes.toLocaleString()} bytes per article
+      </p>
+      {base.documentCount >= base.limits.maxDocuments && (
+        <p className="knowledge-notice" role="status">This knowledge base is full. Delete an article before adding another.</p>
+      )}
+    </>
+  )
+
   return (
     <main className="faq-page">
       <SiteNav current="knowledge" />
@@ -377,6 +404,13 @@ function KnowledgePage() {
           </section>
         )}
         {isUnlocked && base && (
+          <section className="knowledge-panel" aria-labelledby="base-title">
+            <h2 id="base-title">Knowledge base</h2>
+            <p>The knowledge base you pick here controls where new articles are added and which articles you view, inspect, delete or re-embed below.</p>
+            {baseSelector}
+          </section>
+        )}
+        {isUnlocked && base && (
           <>
         {base.urlImport ? (
         <section className="knowledge-panel" aria-labelledby="import-title">
@@ -428,32 +462,13 @@ function KnowledgePage() {
         {capabilities.ragAvailable && base && (
         <section className="knowledge-panel" aria-labelledby="collection-title">
           <h2 id="collection-title">{base.name}</h2>
-          <label htmlFor="base-select">Choose a knowledge base</label>
-          <select
-            id="base-select"
-            className="knowledge-select"
-            value={base.slug}
-            disabled={switching}
-            aria-describedby="base-summary"
-            onChange={(event) => switchBase(event.target.value)}
-          >
-            {bases.map((candidate) => (
-              <option key={candidate.slug} value={candidate.slug}>{candidate.name}</option>
-            ))}
-          </select>
-          <p id="base-summary" className="knowledge-base-summary">
-            {base.documentCount.toLocaleString()} of {base.limits.maxDocuments.toLocaleString()} articles
-            {' · '}up to {base.limits.maxChunksPerDocument.toLocaleString()} chunks and {base.limits.maxDocumentBytes.toLocaleString()} bytes per article
-          </p>
-          {base.documentCount >= base.limits.maxDocuments && (
-            <p className="knowledge-notice" role="status">This knowledge base is full. Delete an article before adding another.</p>
-          )}
+          {!isUnlocked && baseSelector}
           {listLoading && <p role="status">Loading articles...</p>}
           {listError && <p className="knowledge-error" role="alert">{listError}</p>}
           {actionError && <p className="knowledge-error" role="alert">{actionError}</p>}
           {isUnlocked && reembedNotice && <p className="knowledge-notice" role="status">{reembedNotice}</p>}
           {isUnlocked && (
-            <div className="knowledge-actions">
+            <div className="knowledge-actions knowledge-toolbar">
               <button type="button" className="knowledge-secondary" onClick={() => setRevision((value) => value + 1)} disabled={listLoading}>Refresh</button>
               {capabilities.embeddingProvider && (
                 <button type="button" className="knowledge-secondary" onClick={() => reembedWithProvider(capabilities.embeddingProvider as 'ollama' | 'gemini')} disabled={actionBusy}>
@@ -468,7 +483,7 @@ function KnowledgePage() {
               <ul className="knowledge-list">
                 {list.documents.map((document) => (
                   <li key={document.id}>
-                    <div><strong>{document.title}</strong><br /><span>{document.chunkCount} chunks{document.publishedAt ? ` · ${document.publishedAt}` : ''}</span></div>
+                    <div className="knowledge-item-text"><strong>{document.title}</strong><br /><span>{document.chunkCount} chunks{document.publishedAt ? ` · ${document.publishedAt}` : ''}</span></div>
                     <div className="knowledge-actions">
                       <button type="button" className="knowledge-secondary" disabled={actionBusy} onClick={() => inspect(document.id)}>Inspect</button>
                       {isUnlocked && (

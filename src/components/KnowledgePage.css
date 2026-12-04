@@ -134,6 +134,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The title wraps inside its own space so the buttons stay on the right. On a very narrow
+   screen the buttons drop to their own line, still right-aligned. */
+.knowledge-item-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
 .knowledge-actions,
 .knowledge-pagination {
   display: flex;
@@ -144,6 +151,16 @@
 .knowledge-pagination {
   justify-content: space-between;
   margin-top: 18px;
+}
+
+.knowledge-list .knowledge-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Refresh / Re-embed row under the panel heading. */
+.knowledge-toolbar {
+  margin-top: 16px;
 }
 
 .knowledge-modal {
