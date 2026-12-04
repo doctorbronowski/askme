@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { cosineSimilarity, EMBEDDING_DIMENSIONS, getEmbedding, getEmbeddingModelIdentity } from './embeddingService.ts'
+import {
+  configuredEmbeddingProvider, cosineSimilarity, EMBEDDING_DIMENSIONS, getEmbedding, getEmbeddingModelIdentity,
+} from './embeddingService.ts'
 
 describe('embedding service', () => {
+  it('validates the configured provider and preserves automatic selection when unset', () => {
+    assert.equal(configuredEmbeddingProvider({ KNOWLEDGE_EMBEDDING_PROVIDER: 'ollama' }), 'ollama')
+    assert.equal(configuredEmbeddingProvider({ KNOWLEDGE_EMBEDDING_PROVIDER: 'gemini' }), 'gemini')
+    assert.equal(configuredEmbeddingProvider({ GEMINI_API_KEY: 'test-key' }), 'gemini')
+    assert.equal(configuredEmbeddingProvider({}), 'ollama')
+    assert.throws(
+      () => configuredEmbeddingProvider({ KNOWLEDGE_EMBEDDING_PROVIDER: 'invalid' }),
+      /KNOWLEDGE_EMBEDDING_PROVIDER/,
+    )
+  })
+
   it('sends document and query prefixes without truncation and returns validated vectors', async () => {
     const original = globalThis.fetch
     const calls: unknown[] = []

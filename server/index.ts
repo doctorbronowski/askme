@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createFAQApp } from './app.ts'
-import { getConfig } from './config.ts'
+import { getConfig, warnIfKnowledgeBodyLimitTooSmall } from './config.ts'
 import { OllamaProvider } from './ollamaProvider.ts'
 import { createProviders } from './providers.ts'
 
 // Parsing the configuration here makes an invalid environment stop the server at startup.
 const config = getConfig()
+warnIfKnowledgeBodyLimitTooSmall(config)
 const production = process.env.NODE_ENV === 'production'
 const port = Number(process.env.API_PORT ?? 3001)
 const basePath = (process.env.APP_BASE_PATH ?? (production ? '/askme' : '')).replace(/\/$/, '')

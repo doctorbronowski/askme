@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import { createFAQApp } from './app.ts'
+import { loadConfig, setConfig } from './config.ts'
 import type { FAQAnswerProvider, FAQMessage } from './faqProvider.ts'
 import { HostedProviderError } from './hostedProvider.ts'
 import type { ProviderEntry } from './providers.ts'
@@ -15,6 +16,9 @@ describe('FAQ API', () => {
   let healthAvailable = true
   const calls: Array<{ question: string; history?: FAQMessage[] }> = []
   const hostedCalls: string[] = []
+  const storedModelBaseSlugs: string[] = []
+  const resolvedAskBaseSlugs: string[] = []
+  const retrievedBaseIds: Array<number | undefined> = []
   let providers: ProviderEntry[]
 
   const provider: FAQAnswerProvider = {
@@ -70,11 +74,26 @@ describe('FAQ API', () => {
         provider: hostedProvider('gemini'),
       },
     ]
+    const scopedRetriever = {
+      async retrieve(_question: string, _signal?: AbortSignal, baseId?: number) {
+        retrievedBaseIds.push(baseId)
+        return { status: 'no_relevant_sources' as const, matches: [] }
+      },
+    }
     const app = createFAQApp({
       provider,
       providerName: 'test',
       model: 'test-model',
       providers,
+      retriever: scopedRetriever,
+      async getStoredEmbeddingModel(baseSlug) {
+        storedModelBaseSlugs.push(baseSlug)
+        return null
+      },
+      async resolveAskMeBase(baseSlug) {
+        resolvedAskBaseSlugs.push(baseSlug)
+        return { id: baseSlug === 'legal' ? 2 : 1 }
+      },
       async checkHealth() {
         if (!healthAvailable) {
           throw new Error('test health failure')
@@ -210,13 +229,42 @@ describe('FAQ API', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question: '  What about another?  ', history }),
     })
-
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), { answer: 'A test answer.' })
     assert.deepEqual(calls.at(-1), {
       question: 'What about another?',
       history,
     })
+  })
+
+  it('scopes capabilities identity and answer retrieval to the configured ask-me base', async () => {
+    setConfig(loadConfig({ ASK_ME_RAG_BASE_SLUG: 'legal' }))
+    try {
+      const capabilities = await fetch(`${baseUrl}/api/capabilities`)
+      assert.equal(capabilities.status, 200)
+      assert.deepEqual(storedModelBaseSlugs, ['legal'])
+
+      const answer = await fetch(`${baseUrl}/api/answer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Hypori-Request': '1',
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({ question: 'Legal question', useKnowledge: true }),
+      })
+      assert.equal(answer.status, 200)
+      assert.deepEqual(await answer.json(), {
+        answer: 'I could not find relevant information in the RAG knowledge base for this question.',
+        status: 'insufficient',
+        sources: [],
+      })
+      assert.deepEqual(storedModelBaseSlugs, ['legal', 'legal'])
+      assert.deepEqual(resolvedAskBaseSlugs, ['legal'])
+      assert.deepEqual(retrievedBaseIds, [2])
+    } finally {
+      setConfig(undefined)
+    }
   })
 
   it('lists safe provider metadata and dispatches explicitly selected providers', async () => {

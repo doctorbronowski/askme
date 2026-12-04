@@ -116,15 +116,35 @@ describe('semantic retrieval', () => {
     })
     await assert.rejects(brokenStore.retrieve('question'), /database offline/)
   })
+
+  it('passes an explicit base ID through to the retrieval store', async () => {
+    let receivedBaseId: number | undefined
+    const scoped = createRetrievalService({
+      store: {
+        async load(_signal, baseId) {
+          receivedBaseId = baseId
+          return []
+        },
+      },
+      provider: new TestEmbeddingProvider(),
+    })
+    assert.deepEqual(await scoped.retrieve('question', undefined, 2), {
+      status: 'empty_collection',
+      matches: [],
+    })
+    assert.equal(receivedBaseId, 2)
+  })
 })
 
 function fakeConnection(options: { documents?: number; chunks?: number; maxChunks?: number; bytes?: number; failFetch?: boolean } = {}) {
   const calls: string[] = []
   const statements: string[] = []
+  const queryCalls: Array<{ sql: string; values?: (string | number)[] }> = []
   const row = (fields: object): RowDataPacket => ({ constructor: { name: 'RowDataPacket' }, ...fields })
   const connection = {
-    async query<T extends RowDataPacket[]>(sql: string): Promise<[T, FieldPacket[]]> {
+    async query<T extends RowDataPacket[]>(sql: string, values?: (string | number)[]): Promise<[T, FieldPacket[]]> {
       statements.push(sql)
+      queryCalls.push({ sql, values })
       let rows: RowDataPacket[] = []
       if (sql.includes('COUNT(*) AS documentCount')) {
         calls.push('documents')
@@ -147,7 +167,7 @@ function fakeConnection(options: { documents?: number; chunks?: number; maxChunk
     release() { calls.push('release') },
     destroy() { calls.push('destroy') },
   }
-  return { connection, calls, statements }
+  return { connection, calls, statements, queryCalls }
 }
 
 describe('retrieval database store', () => {
@@ -160,6 +180,19 @@ describe('retrieval database store', () => {
     assert.ok(statsQuery?.includes('OCTET_LENGTH(c.content)'))
     assert.ok(statsQuery?.includes('CAST(c.embedding AS CHAR)'))
     assert.deepEqual(calls, ['isolation', 'begin', 'documents', 'stats', 'per-document', 'fetch', 'commit', 'release'])
+  })
+
+  it('applies the requested base ID to collection limits and chunk loading', async () => {
+    const { connection, queryCalls } = fakeConnection()
+    const store = createMysqlRetrievalStore(() => ({ async getConnection() { return connection } }))
+    const rows = await store.load(undefined, 2)
+    assert.equal(rows.length, 1)
+
+    const selects = queryCalls.filter(({ sql }) => sql.includes('SELECT'))
+    assert.equal(selects.length, 4)
+    for (const call of selects) assert.deepEqual(call.values, [2])
+    assert.match(selects[0].sql, /FROM knowledge_documents WHERE knowledge_base_id = \?/)
+    for (const call of selects.slice(1)) assert.match(call.sql, /WHERE d\.knowledge_base_id = \?/)
   })
 
   it('rejects oversized collections before loading vectors and rolls back', async () => {

@@ -40,7 +40,13 @@ interface Index { table: string; name: string; unique: boolean; columns: string[
 interface ForeignKey { table: string; name: string; column: string; refTable: string; rule: string }
 
 // A small in-memory MySQL/MariaDB stand-in that understands exactly the statements the migration issues.
-function fakeDatabase(options: { dialect: Dialect; legacy?: { documents: number; chunks: number }; identities?: number; jsonCheck?: boolean }) {
+function fakeDatabase(options: {
+  dialect: Dialect
+  legacy?: { documents: number; chunks: number }
+  identities?: number
+  documentModelMismatch?: boolean
+  jsonCheck?: boolean
+}) {
   const { dialect } = options
   const intType = dialect === 'mariadb' ? 'int(10) unsigned' : 'int unsigned'
   const smallType = dialect === 'mariadb' ? 'smallint(5) unsigned' : 'smallint unsigned'
@@ -124,6 +130,9 @@ function fakeDatabase(options: { dialect: Dialect; legacy?: { documents: number;
       if (text.startsWith('SELECT DISTINCT embedding_model')) {
         const count = options.identities ?? 1
         return rows(Array.from({ length: count }, (_unused, index) => ({ embedding_model: `model-${index}`, embedding_dimensions: 768 })))
+      }
+      if (text.startsWith('SELECT COUNT(*) AS modelMismatches')) {
+        return rows([{ modelMismatches: options.documentModelMismatch ? 1 : 0 }])
       }
       if (text.startsWith('SELECT (SELECT COUNT(*) FROM knowledge_documents)')) {
         return rows([{ documents: state.documents.length, chunks: state.chunks }])
@@ -218,9 +227,54 @@ for (const dialect of ['mysql', 'mariadb'] as const) {
       assert.deepEqual(database.log, ['create knowledge_bases', ...ALL_STEPS])
     })
 
+    it('resumes after interruption at every table, backfill, and enforcement step', async () => {
+      const interruptions = [
+        { failOn: 'CREATE TABLE IF NOT EXISTS knowledge_bases' },
+        { failOn: 'CREATE TABLE IF NOT EXISTS knowledge_documents' },
+        { failOn: 'CREATE TABLE IF NOT EXISTS knowledge_chunks' },
+        { failOn: 'INSERT INTO knowledge_bases' },
+        { failOn: 'ADD COLUMN knowledge_base_id', legacy: true },
+        { failOn: 'UPDATE knowledge_documents d JOIN', legacy: true },
+        { failOn: 'MODIFY COLUMN knowledge_base_id', legacy: true },
+        { failOn: 'ADD INDEX idx_knowledge_documents_base_id', legacy: true },
+        { failOn: 'ADD CONSTRAINT fk_knowledge_documents_base', legacy: true },
+      ]
+
+      for (const interruption of interruptions) {
+        const database = fakeDatabase({
+          dialect,
+          legacy: interruption.legacy ? { documents: 2, chunks: 4 } : undefined,
+        })
+        database.state.failOn = interruption.failOn
+        await assert.rejects(migrateKnowledgeSchema(database.connection), /failed/)
+        database.state.failOn = ''
+
+        await migrateKnowledgeSchema(database.connection)
+
+        assert.ok(database.log.includes('create knowledge_bases'), interruption.failOn)
+        assert.equal(database.state.documents.length, interruption.legacy ? 2 : 0, interruption.failOn)
+        if (interruption.legacy) {
+          assert.ok(database.state.documents.every((document) => document.base === 1), interruption.failOn)
+          assert.equal(database.state.chunks, 4, interruption.failOn)
+        }
+        const createdTables = interruption.legacy
+          ? ['create knowledge_bases']
+          : ['create knowledge_bases', 'create knowledge_documents', 'create knowledge_chunks']
+        for (const step of createdTables) {
+          assert.equal(database.log.filter((entry) => entry === step).length, 1, `${interruption.failOn}: ${step}`)
+        }
+      }
+    })
+
     it('stops before changing anything when stored vectors mix embedding models', async () => {
       const database = fakeDatabase({ dialect, legacy: { documents: 2, chunks: 4 }, identities: 2 })
       await assert.rejects(migrateKnowledgeSchema(database.connection), /more than one model/)
+      assert.deepEqual(database.log, [])
+    })
+
+    it('stops before changing anything when document labels disagree with chunk identities', async () => {
+      const database = fakeDatabase({ dialect, legacy: { documents: 2, chunks: 4 }, documentModelMismatch: true })
+      await assert.rejects(migrateKnowledgeSchema(database.connection), /document embedding model does not match/)
       assert.deepEqual(database.log, [])
     })
   })
@@ -240,12 +294,27 @@ describe('knowledge schema compatibility checks', () => {
   })
 
   const sqlFile = new URL('../db/manual/002_multi_knowledge_base.sql', import.meta.url)
-  // db/ may be gitignored, so the manual script is only compared when it exists locally.
-  it('uses the same object names as the hand-run SQL script', { skip: !existsSync(sqlFile) }, () => {
+  // The SQL is intentionally local-only under ignored /db/, so this check is best-effort.
+  it('checks important DDL and data-preservation invariants when the local script exists', { skip: !existsSync(sqlFile) }, () => {
     const script = readFileSync(sqlFile, 'utf8')
-    for (const name of ['knowledge_bases', 'uq_knowledge_bases_slug', 'idx_knowledge_documents_base_id', 'fk_knowledge_documents_base', 'knowledge_base_id']) {
-      assert.ok(script.includes(name), `${name} is missing from 002_multi_knowledge_base.sql`)
+    for (const definition of [
+      'CREATE TABLE IF NOT EXISTS knowledge_bases',
+      'id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY',
+      'slug VARCHAR(64) NOT NULL',
+      'knowledge_base_id INT UNSIGNED NULL',
+      'knowledge_base_id INT UNSIGNED NOT NULL',
+      'idx_knowledge_documents_base_id (knowledge_base_id, id)',
+      'fk_knowledge_documents_base',
+      'ON DELETE RESTRICT',
+      'uq_knowledge_bases_slug',
+      'd.updated_at = d.updated_at',
+      'WHERE BINARY d.embedding_model <> BINARY c.embedding_model;',
+    ]) {
+      assert.ok(script.includes(definition), `${definition} is missing from 002_multi_knowledge_base.sql`)
     }
     for (const base of KNOWLEDGE_BASES) assert.ok(script.includes(`'${base.slug}'`))
+    for (const name of ['knowledge_bases', 'knowledge_documents', 'knowledge_chunks', 'knowledge_base_id']) {
+      assert.ok(script.includes(name), `${name} is missing from 002_multi_knowledge_base.sql`)
+    }
   })
 })

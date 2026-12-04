@@ -3,7 +3,7 @@ import type { Pool } from 'mysql2/promise'
 import { getConfig, loadConfig } from './config.ts'
 import { getKnowledgePool } from './database.ts'
 import { KnowledgeError } from './knowledgeService.ts'
-import { resolveBaseById } from './knowledgeBases.ts'
+import { resolveBaseById, type KnowledgeBase } from './knowledgeBases.ts'
 
 // Built-in default page size, kept for tests; runtime reads KB_DOCUMENTS_PAGE_SIZE via getConfig().
 export const DOCUMENT_PAGE_SIZE = loadConfig({}).kb.documentsPageSize
@@ -32,9 +32,12 @@ interface DetailRow extends RowDataPacket, DocumentSummary {
 }
 interface CountRow extends RowDataPacket { total: number }
 
-export function createKnowledgeManagement(getPool?: () => Pool): KnowledgeManagement {
+export function createKnowledgeManagement(options: {
+  getPool?: () => Pool
+  resolveBase?: (baseId: number) => Promise<KnowledgeBase>
+} = {}): KnowledgeManagement {
   let pool: Pool | undefined
-  const getDatabase = getPool ?? (() => {
+  const getDatabase = options.getPool ?? (() => {
     pool ??= getKnowledgePool()
     return pool
   })
@@ -56,7 +59,7 @@ export function createKnowledgeManagement(getPool?: () => Pool): KnowledgeManage
       return { documents: rows, page, pageSize, total: counts[0].total }
     },
     async get(baseId, id) {
-      const base = await resolveBaseById(baseId)
+      const base = await (options.resolveBase ?? resolveBaseById)(baseId)
       const [rows] = await getDatabase().execute<DetailRow[]>(
         `SELECT d.id, d.title, d.source_url AS sourceUrl, d.published_at AS publishedAt,
                 (SELECT COUNT(*) FROM knowledge_chunks c WHERE c.document_id = d.id) AS chunkCount,

@@ -1,10 +1,9 @@
-import type { Pool } from 'mysql2/promise'
 import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
 import { chunkText } from './chunkingService.ts'
 import { getConfig, loadConfig } from './config.ts'
 import { getKnowledgePool } from './database.ts'
 import { configuredEmbeddingProvider, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
-import { resolveBaseById } from './knowledgeBases.ts'
+import { resolveBaseById, type KnowledgeBase } from './knowledgeBases.ts'
 
 // Built-in defaults for the general base, kept for tests and scripts. Runtime limits always come
 // from getConfig() so they honor the KB_* environment variables.
@@ -83,8 +82,8 @@ export function validateDocument(input: unknown, baseLimits = generalLimits()): 
 
 export interface KnowledgeStore {
   save(baseId: number, baseSlug: string, document: KnowledgeDocument, chunks: string[], embeddings: number[][], modelIdentity: string): Promise<number>
-  save(document: KnowledgeDocument, chunks: string[], embeddings: number[][], modelIdentity: string): Promise<number>
 }
+type KnowledgePool = { getConnection(): Promise<KnowledgeConnection> }
 
 interface CountRow extends RowDataPacket {
   count: number
@@ -109,13 +108,7 @@ interface KnowledgeConnection {
 
 export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Promise<KnowledgeConnection> }): KnowledgeStore {
   return {
-    async save(...args: unknown[]) {
-      const baseId = typeof args[0] === 'number' ? args[0] as number : 1
-      const baseSlug = typeof args[0] === 'number' ? args[1] as string : 'general'
-      const document = (typeof args[0] === 'number' ? args[2] : args[0]) as KnowledgeDocument
-      const chunks = (typeof args[0] === 'number' ? args[3] : args[1]) as string[]
-      const embeddings = (typeof args[0] === 'number' ? args[4] : args[2]) as number[][] 
-      const modelIdentity = (typeof args[0] === 'number' ? args[5] : args[3]) as string
+    async save(baseId, baseSlug, document, chunks, embeddings, modelIdentity) {
       const connection = await getPool().getConnection()
       let locked = false
       let transaction = false
@@ -205,10 +198,13 @@ export function createKnowledgeService(options: {
   store?: KnowledgeStore
   provider?: EmbeddingProvider
   getCollectionEmbeddingModel?: () => Promise<string | null>
+  resolveBase?: (baseId: number) => Promise<KnowledgeBase>
+  getPool?: () => KnowledgePool
+  resolveTargetProvider?: (target: 'ollama' | 'gemini') => EmbeddingProvider
 } = {}) {
-  let pool: Pool | undefined
+  let pool: KnowledgePool | undefined
   const store = options.store ?? createMysqlKnowledgeStore(() => {
-    pool ??= getKnowledgePool()
+    pool ??= options.getPool?.() ?? getKnowledgePool()
     return pool
   })
 
@@ -241,16 +237,15 @@ export function createKnowledgeService(options: {
 
   const busy = new Map<number, boolean>()
   return {
-    async ingest(baseIdOrInput: number | unknown, input?: unknown) {
-      const compatibility = typeof baseIdOrInput !== 'number'
-      const baseId = compatibility ? 1 : baseIdOrInput as number
-      const documentInput = compatibility ? baseIdOrInput : input
-      const base = compatibility || typeof process.env.DB_USER !== 'string' || typeof process.env.DB_PASSWORD !== 'string'
-        ? { id: 1, slug: 'general', name: 'General', limits: generalLimits() }
-        : await resolveBaseById(baseId)
+    async ingest(baseId: number, input: unknown) {
+      const base = options.resolveBase
+        ? await options.resolveBase(baseId)
+        : typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string'
+        ? await resolveBaseById(baseId)
+        : { id: baseId, slug: 'general', name: 'General', limits: generalLimits() }
       const { kb } = getConfig()
       const limits = base.limits
-      const document = validateDocument(documentInput, limits)
+      const document = validateDocument(input, limits)
       const chunks = chunkText(document.content, kb.chunkWords, kb.chunkOverlapWords)
       if (chunks.length > limits.maxChunksPerDocument) {
         throw new KnowledgeError(`Article exceeds the limit of ${limits.maxChunksPerDocument} chunks.`, 413)
@@ -300,27 +295,21 @@ export function createKnowledgeService(options: {
           throw new KnowledgeError('The embedding model changed during ingestion. Retry the article.', 503)
         }
 
-        const id = compatibility
-          ? await store.save(document, chunks, embeddings, modelIdentity)
-          : await store.save(baseId, base.slug, document, chunks, embeddings, modelIdentity)
+        const id = await store.save(baseId, base.slug, document, chunks, embeddings, modelIdentity)
         return { id, chunkCount: chunks.length }
       } finally {
         busy.delete(baseId)
       }
     },
 
-    async reembed(baseIdOrTarget: number | 'ollama' | 'gemini', targetModel?: 'ollama' | 'gemini') {
-      const compatibility = typeof baseIdOrTarget !== 'number'
-      const baseId = compatibility ? 1 : baseIdOrTarget
-      const resolvedTarget = compatibility ? baseIdOrTarget : targetModel
-      if (resolvedTarget !== 'ollama' && resolvedTarget !== 'gemini') {
+    async reembed(baseId: number, target: 'ollama' | 'gemini') {
+      if (target !== 'ollama' && target !== 'gemini') {
         throw new KnowledgeError('Target must be "ollama" or "gemini".', 400)
       }
-      const target = resolvedTarget
       if (busy.get(baseId)) throw new KnowledgeError('Another operation is in progress. Please try again.', 503)
       busy.set(baseId, true)
       try {
-        const connection = await (pool ?? getKnowledgePool()).getConnection()
+        const connection = await (pool ?? options.getPool?.() ?? getKnowledgePool()).getConnection()
         let locked = false
         let transaction = false
         let destroyed = false
@@ -372,7 +361,7 @@ export function createKnowledgeService(options: {
           }
 
           // Resolve target provider
-          const targetProvider = resolveEmbeddingProvider(
+          const targetProvider = options.resolveTargetProvider?.(target) ?? resolveEmbeddingProvider(
             target === 'ollama' ? 'nomic-embed-text@dummy' : 'gemini-embedding-001@768',
           )
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
-import { CEILINGS, getConfig, loadConfig, setConfig } from './config.ts'
+import { CEILINGS, getConfig, loadConfig, setConfig, warnIfKnowledgeBodyLimitTooSmall } from './config.ts'
 
 describe('configuration', () => {
   afterEach(() => setConfig(undefined))
@@ -15,7 +15,35 @@ describe('configuration', () => {
     assert.equal(config.rag.maxQuestionChars, 500)
     assert.equal(config.timeouts.knowledgeRequestMs, 75_000)
     assert.equal(config.kb.jsonBodyLimit, '768kb')
+    assert.equal(config.kb.jsonBodyLimitBytes, 768 * 1_024)
+    assert.equal(config.kb.reembedMaxChunks, 3_000)
+    assert.equal(config.askMeRagBaseSlug, 'general')
+    assert.equal(config.legalBaseSlug, 'legal')
+    assert.equal(config.knowledgeEmbeddingProvider, undefined)
     assert.equal(config.db.poolSize, 5)
+    assert.ok(Object.isFrozen(config))
+    assert.ok(Object.isFrozen(config.kb))
+    assert.ok(Object.isFrozen(config.kb.limitsFor('general')))
+  })
+
+  it('validates demo base assignments and the re-embed chunk cap', () => {
+    const config = loadConfig({
+      ASK_ME_RAG_BASE_SLUG: 'contracts',
+      LEGAL_BASE_SLUG: 'supreme_court',
+      KNOWLEDGE_EMBEDDING_PROVIDER: 'ollama',
+      KB_REEMBED_MAX_CHUNKS: '1200',
+    })
+    assert.equal(config.askMeRagBaseSlug, 'contracts')
+    assert.equal(config.legalBaseSlug, 'supreme_court')
+    assert.equal(config.knowledgeEmbeddingProvider, 'ollama')
+    assert.equal(config.kb.reembedMaxChunks, 1_200)
+    assert.throws(() => loadConfig({ ASK_ME_RAG_BASE_SLUG: 'Bad-Slug' }), /ASK_ME_RAG_BASE_SLUG/)
+    assert.throws(() => loadConfig({ KB_REEMBED_MAX_CHUNKS: '0' }), /KB_REEMBED_MAX_CHUNKS/)
+    assert.throws(() => loadConfig({
+      ASK_ME_RAG_BASE_SLUG: 'contracts',
+      KB_CONTRACTS_MAX_DOCUMENTS: 'invalid',
+    }), /KB_CONTRACTS_MAX_DOCUMENTS/)
+    assert.throws(() => loadConfig({ KNOWLEDGE_EMBEDDING_PROVIDER: 'invalid' }), /KNOWLEDGE_EMBEDDING_PROVIDER/)
   })
 
   it('treats blank variables as unset', () => {
@@ -62,6 +90,20 @@ describe('configuration', () => {
 
   it('rejects an overlap that is not smaller than the chunk size', () => {
     assert.throws(() => loadConfig({ KB_CHUNK_WORDS: '100', KB_CHUNK_OVERLAP_WORDS: '100' }), /KB_CHUNK_OVERLAP_WORDS/)
+    assert.throws(() => loadConfig({ KB_JSON_BODY_LIMIT: '9999999mb' }), /KB_JSON_BODY_LIMIT/)
+  })
+
+  it('warns when the configured knowledge body limit is too small for either assigned base', (context) => {
+    const warnings: string[] = []
+    context.mock.method(console, 'warn', (...args: Parameters<typeof console.warn>) => {
+      if (args[0] !== undefined) warnings.push(String(args[0]))
+    })
+    warnIfKnowledgeBodyLimitTooSmall(loadConfig({}))
+    assert.equal(warnings.length, 1)
+
+    warnings.length = 0
+    warnIfKnowledgeBodyLimitTooSmall(loadConfig({ KB_JSON_BODY_LIMIT: '2mb' }))
+    assert.equal(warnings.length, 0)
   })
 
   it('lets a test inject a configuration', () => {

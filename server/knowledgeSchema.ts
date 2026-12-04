@@ -40,6 +40,7 @@ interface IdentityRow extends RowDataPacket {
   embedding_model: string
   embedding_dimensions: number
 }
+interface ModelMismatchRow extends RowDataPacket { modelMismatches: number | string }
 interface TotalsRow extends RowDataPacket {
   documents: number | string
   chunks: number | string
@@ -299,6 +300,15 @@ export async function migrateKnowledgeSchema(connection: {
     )
     if (identities.length > 1) {
       throw new Error('Stored embeddings use more than one model or dimension count. Re-embed the knowledge base so every vector shares one model before migrating.')
+    }
+    const [mismatches] = await connection.query<ModelMismatchRow[]>(
+      `SELECT COUNT(*) AS modelMismatches
+       FROM knowledge_documents d
+       JOIN knowledge_chunks c ON c.document_id = d.id
+       WHERE BINARY d.embedding_model <> BINARY c.embedding_model`,
+    )
+    if (Number(mismatches[0]?.modelMismatches) !== 0) {
+      throw new Error('A document embedding model does not match its stored chunks. Re-embed the knowledge base before migrating.')
     }
   }
   const countsBefore = existing.tables.has('knowledge_documents') && existing.tables.has('knowledge_chunks')

@@ -89,8 +89,9 @@ export function resolveEmbeddingProvider(
 export function configuredEmbeddingProvider(
   env: { KNOWLEDGE_EMBEDDING_PROVIDER?: string; GEMINI_API_KEY?: string } = process.env,
 ): 'ollama' | 'gemini' {
-  const preferred = env.KNOWLEDGE_EMBEDDING_PROVIDER
+  const preferred = env.KNOWLEDGE_EMBEDDING_PROVIDER?.trim()
   if (preferred === 'ollama' || preferred === 'gemini') return preferred
+  if (preferred) throw new Error('KNOWLEDGE_EMBEDDING_PROVIDER must be "ollama" or "gemini".')
   return env.GEMINI_API_KEY ? 'gemini' : 'ollama'
 }
 

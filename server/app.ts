@@ -117,6 +117,8 @@ interface FAQAppOptions {
   retriever?: ReturnType<typeof createRetrievalService>
   knowledgeRequestTimeoutMs?: number
   knowledgeAuth?: KnowledgeAuthOptions
+  getStoredEmbeddingModel?: (baseSlug: string) => Promise<string | null>
+  resolveAskMeBase?: (baseSlug: string) => Promise<{ id: number }>
 }
 
 function isFAQMessageArray(value: unknown): value is FAQMessage[] {
@@ -151,12 +153,16 @@ export function createFAQApp({
   retriever,
   knowledgeRequestTimeoutMs = getConfig().timeouts.knowledgeRequestMs,
   knowledgeAuth = {},
+  getStoredEmbeddingModel,
+  resolveAskMeBase,
 }: FAQAppOptions) {
   if (!Number.isSafeInteger(knowledgeRequestTimeoutMs) || knowledgeRequestTimeoutMs <= 0 || knowledgeRequestTimeoutMs > 2_147_483_647) {
     throw new Error('Knowledge request timeout must be a positive integer in milliseconds.')
   }
   const app = express()
   const router = express.Router()
+  const readStoredEmbeddingModel = getStoredEmbeddingModel ?? storedEmbeddingModel
+  const findAskMeBase = resolveAskMeBase ?? resolveBase
   if (trustProxy) app.set('trust proxy', 1)
 
   // Add cookie parser for session management
@@ -201,7 +207,7 @@ export function createFAQApp({
       let ragUnavailableReason: string | null = null
 
       try {
-        const storedModelIdentity = await storedEmbeddingModel(getConfig().askMeRagBaseSlug)
+        const storedModelIdentity = await readStoredEmbeddingModel(getConfig().askMeRagBaseSlug)
         if (storedModelIdentity) {
           try {
             await verifyEmbeddingProvider(storedModelIdentity)
@@ -327,9 +333,9 @@ export function createFAQApp({
       let storedModelIdentity: string | null = null
 
       // Check collection's embedding model if database is available
-      if (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string') {
+      if (getStoredEmbeddingModel || (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string')) {
         try {
-          storedModelIdentity = await storedEmbeddingModel(getConfig().askMeRagBaseSlug)
+          storedModelIdentity = await readStoredEmbeddingModel(getConfig().askMeRagBaseSlug)
         } catch (error) {
           // Database query failed - this is expected in test environments
           console.error('Could not query RAG knowledge base:', error instanceof Error ? error.message : 'unknown error')
@@ -373,7 +379,7 @@ export function createFAQApp({
             retriever = createRetrievalService({
               getCollectionEmbeddingModel: async () => {
                 try {
-                  return await storedEmbeddingModel(getConfig().askMeRagBaseSlug)
+                  return await readStoredEmbeddingModel(getConfig().askMeRagBaseSlug)
                 } catch {
                   return null
                 }
@@ -381,13 +387,13 @@ export function createFAQApp({
               embeddingOptions: {
                 ollamaBaseUrl: process.env.OLLAMA_BASE_URL,
                 geminiApiKey: process.env.GEMINI_API_KEY,
-                preferredProvider: (process.env.KNOWLEDGE_EMBEDDING_PROVIDER as 'ollama' | 'gemini' | undefined) ?? 'gemini',
+                preferredProvider: getConfig().knowledgeEmbeddingProvider ?? 'gemini',
               },
             })
           }
           let askBaseId: number | undefined
-          if (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string') {
-            const askBase = await resolveBase(getConfig().askMeRagBaseSlug)
+          if (resolveAskMeBase || (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string')) {
+            const askBase = await findAskMeBase(getConfig().askMeRagBaseSlug)
             askBaseId = askBase.id
           }
           retrieved = await awaitWithAbort(retriever.retrieve(question.trim(), controller.signal, askBaseId), controller.signal)

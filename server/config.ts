@@ -14,6 +14,8 @@ export interface KnowledgeBaseLimits {
   maxDocumentBytes: number
 }
 
+type EmbeddingProviderName = 'ollama' | 'gemini'
+
 // Phase 1 keeps today's 20-document default for general because retrieval still loads every
 // vector into memory; the planned 200 default lands together with the scaled retrieval phase.
 const BUILT_IN_LIMITS: Record<string, KnowledgeBaseLimits> = {
@@ -37,6 +39,7 @@ export interface AppConfig {
     lockWaitSeconds: number
     documentsPageSize: number
     jsonBodyLimit: string
+    jsonBodyLimitBytes: number
     limitsFor(slug: string): KnowledgeBaseLimits
   }
   rag: {
@@ -79,10 +82,19 @@ export interface AppConfig {
   db: { poolSize: number }
   askMeRagBaseSlug: string
   legalBaseSlug: string
+  knowledgeEmbeddingProvider?: EmbeddingProviderName
 }
 
 type Env = Record<string, string | undefined>
 interface Range { min: number; max: number }
+const MAX_BODY_LIMIT_BYTES = 100_000_000
+
+function parseBodyLimitBytes(value: string): number {
+  const match = /^([1-9]\d{0,6})(b|kb|mb)$/i.exec(value)
+  if (!match) return 0
+  const unit = match[2].toLowerCase()
+  return Number(match[1]) * (unit === 'mb' ? 1_048_576 : unit === 'kb' ? 1_024 : 1)
+}
 
 class Collector {
   readonly errors: string[] = []
@@ -123,11 +135,21 @@ class Collector {
   size(name: string, fallback: string): string {
     const value = this.raw(name)
     if (value === undefined) return fallback
-    if (!/^[1-9]\d{0,6}(b|kb|mb)$/i.test(value)) {
-      this.errors.push(`${name} must look like 768kb, 2mb or 1000b.`)
+    const bytes = parseBodyLimitBytes(value)
+    if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > MAX_BODY_LIMIT_BYTES) {
+      this.errors.push(`${name} must be a body size between 1 byte and ${MAX_BODY_LIMIT_BYTES} bytes (for example 768kb or 2mb).`)
       return fallback
     }
     return value.toLowerCase()
+  }
+
+  optionalEnum<T extends string>(name: string, values: readonly T[]): T | undefined {
+    const value = this.raw(name)
+    if (value === undefined) return undefined
+    const allowed = values.find((candidate) => candidate === value)
+    if (allowed !== undefined) return allowed
+    this.errors.push(`${name} must be one of: ${values.join(', ')}.`)
+    return undefined
   }
 }
 
@@ -151,6 +173,10 @@ function limitsForSlug(slug: string, collector: Collector): KnowledgeBaseLimits 
   }
 }
 
+function freezeLimits(limits: KnowledgeBaseLimits): KnowledgeBaseLimits {
+  return Object.freeze(limits)
+}
+
 export function loadConfig(env: Env = process.env): AppConfig {
   const c = new Collector(env)
   const ms = (name: string, fallback: number, max = 2_147_483_647): number => c.int(name, fallback, { min: 1, max })
@@ -159,10 +185,17 @@ export function loadConfig(env: Env = process.env): AppConfig {
   const chunkOverlapWords = c.int('KB_CHUNK_OVERLAP_WORDS', 30, { min: 0, max: 1_999 })
   if (chunkOverlapWords >= chunkWords) c.errors.push('KB_CHUNK_OVERLAP_WORDS must be smaller than KB_CHUNK_WORDS.')
 
-  // Validate the known bases now so bad values stop the server at startup; other slugs are
-  // validated the first time they are used.
+  // Validate built-in and demo-assigned bases now; other slugs are validated on first use.
   const known = new Map<string, KnowledgeBaseLimits>()
-  for (const slug of Object.keys(BUILT_IN_LIMITS)) known.set(slug, limitsForSlug(slug, c))
+  for (const slug of Object.keys(BUILT_IN_LIMITS)) known.set(slug, freezeLimits(limitsForSlug(slug, c)))
+  const askMeRagBaseSlug = envBaseSlug(c, 'ASK_ME_RAG_BASE_SLUG', 'general')
+  const legalBaseSlug = envBaseSlug(c, 'LEGAL_BASE_SLUG', 'legal')
+  for (const slug of [askMeRagBaseSlug, legalBaseSlug]) {
+    if (SLUG_PATTERN.test(slug) && !known.has(slug)) {
+      known.set(slug, freezeLimits(limitsForSlug(slug, c)))
+    }
+  }
+  const jsonBodyLimit = c.size('KB_JSON_BODY_LIMIT', '768kb')
 
   const config: AppConfig = {
     kb: {
@@ -176,12 +209,13 @@ export function loadConfig(env: Env = process.env): AppConfig {
       reembedMaxChunks: c.int('KB_REEMBED_MAX_CHUNKS', 3_000, { min: 1, max: 10_000 }),
       lockWaitSeconds: c.int('KB_LOCK_WAIT_SECONDS', 5, { min: 0, max: 60 }),
       documentsPageSize: c.int('KB_DOCUMENTS_PAGE_SIZE', 10, { min: 1, max: 100 }),
-      jsonBodyLimit: c.size('KB_JSON_BODY_LIMIT', '768kb'),
+      jsonBodyLimit,
+      jsonBodyLimitBytes: parseBodyLimitBytes(jsonBodyLimit),
       limitsFor(slug) {
         const cached = known.get(slug)
         if (cached) return cached
         const lateCollector = new Collector(env)
-        const limits = limitsForSlug(slug, lateCollector)
+        const limits = freezeLimits(limitsForSlug(slug, lateCollector))
         if (lateCollector.errors.length) throw new Error(lateCollector.errors.join(' '))
         known.set(slug, limits)
         return limits
@@ -225,12 +259,26 @@ export function loadConfig(env: Env = process.env): AppConfig {
       embeddingIdentityCheckMs: ms('EMBEDDING_IDENTITY_CHECK_TIMEOUT_MS', 5_000, 120_000),
     },
     db: { poolSize: c.int('DB_POOL_SIZE', 5, { min: 1, max: 50 }) },
-    askMeRagBaseSlug: envBaseSlug(c, 'ASK_ME_RAG_BASE_SLUG', 'general'),
-    legalBaseSlug: envBaseSlug(c, 'LEGAL_BASE_SLUG', 'legal'),
+    askMeRagBaseSlug,
+    legalBaseSlug,
+    knowledgeEmbeddingProvider: c.optionalEnum('KNOWLEDGE_EMBEDDING_PROVIDER', ['ollama', 'gemini']),
   }
 
   if (c.errors.length) throw new Error(`Invalid configuration:\n- ${[...new Set(c.errors)].join('\n- ')}`)
-  return config
+  for (const value of Object.values(config)) {
+    if (typeof value === 'object' && value !== null) Object.freeze(value)
+  }
+  return Object.freeze(config)
+}
+
+export function warnIfKnowledgeBodyLimitTooSmall(config: AppConfig): void {
+  const largestConfiguredDocument = Math.max(
+    config.kb.limitsFor(config.askMeRagBaseSlug).maxDocumentBytes,
+    config.kb.limitsFor(config.legalBaseSlug).maxDocumentBytes,
+  )
+  if (config.kb.jsonBodyLimitBytes < Math.ceil(largestConfiguredDocument * 1.1)) {
+    console.warn('KB_JSON_BODY_LIMIT is smaller than the largest configured document plus JSON overhead; larger uploads may be rejected.')
+  }
 }
 
 let current: AppConfig | undefined

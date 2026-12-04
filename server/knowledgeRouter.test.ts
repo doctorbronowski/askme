@@ -11,7 +11,11 @@ describe('knowledge API', () => {
   let server: Server
   let baseUrl: string
   let captured: unknown
+  let capturedBaseId: number | null
   let removed: number | null
+  let removedBaseId: number | null
+  let listedBaseId: number | null
+  let failGeneralResolution = false
 
   before(async () => {
     const app = express()
@@ -42,7 +46,8 @@ describe('knowledge API', () => {
     }))
 
     app.use('/api/knowledge', createKnowledgeRouter({
-      async ingest(_baseId, input) {
+      async ingest(baseId, input) {
+        capturedBaseId = baseId
         captured = input
         if (typeof input === 'object' && input !== null && 'bad' in input) {
           throw new KnowledgeError('Invalid article.')
@@ -51,22 +56,46 @@ describe('knowledge API', () => {
       },
       async preview() { return { title: 'Preview', content: 'Review me', sourceUrl: 'https://example.com/' } },
       management: {
-        async list(_baseId, page) {
+        async list(baseId, page) {
+          listedBaseId = baseId
           if (page === 99) throw new Error('Database unavailable')
           return {
             documents: [{ id: 3, title: 'Example', sourceUrl: null, publishedAt: null, chunkCount: 2 }],
             page, pageSize: 10, total: 1,
           }
         },
-        async get(_baseId, id) {
+        async get(baseId, id) {
           if (id === 99) throw new KnowledgeError('Article too large.', 409)
-          return id === 3 ? { id, title: 'Example', content: 'Article text', sourceUrl: null, publishedAt: null, chunkCount: 2 } : null
+          return baseId === 1 && id === 3
+            ? { id, title: 'Example', content: 'Article text', sourceUrl: null, publishedAt: null, chunkCount: 2 }
+            : null
         },
-        async remove(_baseId, id) {
+        async remove(baseId, id) {
           if (id === 99) throw new Error('Database unavailable')
-          removed = id
-          return id === 3
+          if (baseId === 1 && id === 3) {
+            removed = id
+            removedBaseId = baseId
+            return true
+          }
+          return false
         },
+      },
+      async baseResolver(slug) {
+        if (slug === 'general' && failGeneralResolution) {
+          throw new KnowledgeError('General base unavailable.', 503)
+        }
+        if (slug === 'unknown') throw new KnowledgeError('Unknown knowledge base.', 404)
+        const id = slug === 'general' ? 1 : 2
+        return {
+          id, slug, name: slug,
+          limits: { maxDocuments: 200, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+        }
+      },
+      async listBases() {
+        return [
+          { id: 1, slug: 'general', name: 'General', documentCount: 9 },
+          { id: 2, slug: 'legal', name: 'Legal', documentCount: 0 },
+        ]
       },
     }))
     server = app.listen(0, '127.0.0.1')
@@ -104,6 +133,7 @@ describe('knowledge API', () => {
     assert.equal(response.status, 201)
     assert.deepEqual(await response.json(), { id: 3, chunkCount: 2 })
     assert.deepEqual(captured, body)
+    assert.equal(capturedBaseId, 1)
   })
 
   it('rejects cross-origin, missing-header, unsupported and malformed requests', async () => {
@@ -194,6 +224,97 @@ describe('knowledge API', () => {
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents/4`, { headers })).status, 404)
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents/99`, { headers })).status, 409)
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents?page=99`, { headers })).status, 503)
+    assert.equal(listedBaseId, 1, 'legacy list route must use general')
+  })
+
+  it('scopes base routes and returns 404 for wrong-base IDs and unknown slugs', async () => {
+    const readHeaders = { 'x-hypori-request': '1' }
+    const list = await fetch(`${baseUrl}/api/knowledge/bases/legal/documents`, { headers: readHeaders })
+    assert.equal(list.status, 200)
+    assert.equal(listedBaseId, 2)
+
+    assert.equal(
+      (await fetch(`${baseUrl}/api/knowledge/bases/legal/documents/3`, { headers: readHeaders })).status,
+      404,
+    )
+    assert.equal(
+      (await fetch(`${baseUrl}/api/knowledge/bases/unknown/documents`, { headers: readHeaders })).status,
+      404,
+    )
+
+    const mutations = [
+      ['POST', '/bases/legal/documents'],
+      ['POST', '/bases/legal/import-preview'],
+      ['DELETE', '/bases/legal/documents/3'],
+      ['POST', '/bases/legal/reembed'],
+      ['POST', '/documents'],
+      ['POST', '/import-preview'],
+      ['DELETE', '/documents/3'],
+      ['POST', '/reembed'],
+    ] as const
+    for (const [method, path] of mutations) {
+      const unauthorized = await fetch(`${baseUrl}/api/knowledge${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+        body: method === 'POST' ? JSON.stringify({ target: 'gemini' }) : '{}',
+      })
+      assert.equal(unauthorized.status, 401, `${method} ${path} must require the knowledge-admin session`)
+    }
+
+    const unlock = await fetch(`${baseUrl}/api/knowledge/auth/unlock`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'test-password' }),
+    })
+    const cookies = unlock.headers.getSetCookie().join('; ')
+    const legalInsert = await fetch(`${baseUrl}/api/knowledge/bases/legal/documents`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hypori-request': '1', cookie: cookies },
+      body: JSON.stringify({ title: 'Legal', content: 'Opinion text' }),
+    })
+    assert.equal(legalInsert.status, 201)
+    assert.equal(capturedBaseId, 2)
+  })
+
+  it('requires the read header and returns public base metadata with per-base limits', async () => {
+    const missingHeader = await fetch(`${baseUrl}/api/knowledge/bases`)
+    assert.equal(missingHeader.status, 403)
+
+    const response = await fetch(`${baseUrl}/api/knowledge/bases`, {
+      headers: { 'x-hypori-request': '1' },
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), {
+      bases: [
+        {
+          id: 1,
+          slug: 'general',
+          name: 'General',
+          documentCount: 9,
+          limits: { maxDocuments: 20, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+        },
+        {
+          id: 2,
+          slug: 'legal',
+          name: 'Legal',
+          documentCount: 0,
+          limits: { maxDocuments: 200, maxChunksPerDocument: 400, maxDocumentBytes: 1_000_000 },
+        },
+      ],
+    })
+  })
+
+  it('returns a JSON error when a legacy route cannot resolve the general base', async () => {
+    failGeneralResolution = true
+    try {
+      const response = await fetch(`${baseUrl}/api/knowledge/documents`, {
+        headers: { 'x-hypori-request': '1' },
+      })
+      assert.equal(response.status, 503)
+      assert.deepEqual(await response.json(), { error: 'General base unavailable.' })
+    } finally {
+      failGeneralResolution = false
+    }
   })
 
   it('requires auth headers and credentials for writes, only X-Hypori-Request for reads', async () => {
@@ -269,5 +390,11 @@ describe('knowledge API', () => {
     const deleted = await request(3)
     assert.equal(deleted.status, 204)
     assert.equal(removed, 3)
+    assert.equal(removedBaseId, 1)
+
+    const wrongBase = await fetch(`${baseUrl}/api/knowledge/bases/legal/documents/3`, {
+      method: 'DELETE', headers, body: '{}',
+    })
+    assert.equal(wrongBase.status, 404)
   })
 })

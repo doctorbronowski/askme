@@ -1,7 +1,8 @@
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express'
+import type { RowDataPacket } from 'mysql2'
 import { importArticle } from './articleImport.ts'
 import { getConfig } from './config.ts'
-import { resolveBase } from './knowledgeBases.ts'
+import { BaseResolutionError, resolveBase, type KnowledgeBase } from './knowledgeBases.ts'
 import { createKnowledgeManagement, type KnowledgeManagement } from './knowledgeManagement.ts'
 import { createKnowledgeService, KnowledgeError } from './knowledgeService.ts'
 import { requireKnowledgeAuth } from './knowledgeAuth.ts'
@@ -11,6 +12,15 @@ interface KnowledgeRouterOptions {
   preview?: (input: unknown) => Promise<{ title: string; content: string; sourceUrl: string }>
   management?: KnowledgeManagement
   reembed?: (baseId: number, target: 'ollama' | 'gemini') => Promise<{ chunkCount: number; newModel: string }>
+  baseResolver?: (slug: string) => Promise<KnowledgeBase>
+  listBases?: () => Promise<Array<{ id: number; slug: string; name: string; documentCount: number }>>
+}
+
+interface BaseListRow extends RowDataPacket {
+  id: number
+  slug: string
+  name: string
+  document_count: number
 }
 
 export const jsonBodyError: ErrorRequestHandler = (error, _request, response, next) => {
@@ -30,6 +40,7 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   const preview = options.preview ?? importArticle
   const management = options.management ?? createKnowledgeManagement()
   const reembed = options.reembed ?? service.reembed
+  const baseResolver = options.baseResolver ?? resolveBase
   let importing = false
 
   router.use(express.json({ limit: getConfig().kb.jsonBodyLimit }), jsonBodyError)
@@ -42,20 +53,34 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
 
   async function baseFromRequest(request: Request, response: Response) {
     try {
-      return await resolveBase(String(request.params.slug))
+      return await baseResolver(String(request.params.slug))
     } catch (error) {
-      if (error instanceof KnowledgeError) response.status(error.status).json({ error: error.message })
-      else response.status(404).json({ error: 'Unknown knowledge base.' })
+      if (error instanceof KnowledgeError || error instanceof BaseResolutionError) {
+        response.status(error.status).json({ error: error.message })
+      } else {
+        console.error('Knowledge base resolution failed.')
+        response.status(503).json({ error: 'Could not load the requested knowledge base.' })
+      }
       return null
     }
 
   }
 
-  async function generalBase(): Promise<{ id: number }> {
-    if (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string') {
-      return resolveBase(getConfig().askMeRagBaseSlug)
+  async function generalBase(response: Response): Promise<{ id: number } | null> {
+    try {
+      if (options.baseResolver || (typeof process.env.DB_USER === 'string' && typeof process.env.DB_PASSWORD === 'string')) {
+        return await baseResolver('general')
+      }
+      return { id: 1 }
+    } catch (error) {
+      if (error instanceof KnowledgeError || error instanceof BaseResolutionError) {
+        response.status(error.status).json({ error: error.message })
+      } else {
+        console.error('Legacy knowledge base resolution failed.')
+        response.status(503).json({ error: 'Could not load the general knowledge base.' })
+      }
+      return null
     }
-    return { id: 1 }
   }
 
   function documentId(request: Request, response: Response): number | null {
@@ -70,18 +95,25 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   router.get('/bases', async (request, response) => {
     if (!requireReadHeader(request, response)) return
     try {
-      const pool = (await import('./database.ts')).getKnowledgePool()
-      const [rows] = await pool.query<Array<{ slug: string; name: string; id: number; document_count: number } & import('mysql2').RowDataPacket>>(
-        `SELECT b.id, b.slug, b.name, COUNT(d.id) AS document_count
-         FROM knowledge_bases b LEFT JOIN knowledge_documents d ON d.knowledge_base_id = b.id
-         GROUP BY b.id, b.slug, b.name ORDER BY b.id`,
-      )
+      let bases: Array<{ id: number; slug: string; name: string; documentCount: number }>
+      if (options.listBases) {
+        bases = await options.listBases()
+      } else {
+        const pool = (await import('./database.ts')).getKnowledgePool()
+        const [rows] = await pool.query<BaseListRow[]>(
+          `SELECT b.id, b.slug, b.name, COUNT(d.id) AS document_count
+           FROM knowledge_bases b LEFT JOIN knowledge_documents d ON d.knowledge_base_id = b.id
+           GROUP BY b.id, b.slug, b.name ORDER BY b.id`,
+        )
+        bases = rows.map((row) => ({
+          id: Number(row.id),
+          slug: row.slug,
+          name: row.name,
+          documentCount: Number(row.document_count),
+        }))
+      }
       response.json({
-        bases: rows.map((row) => {
-          const base = { id: Number(row.id), slug: row.slug, name: row.name }
-          const limits = getConfig().kb.limitsFor(row.slug)
-          return { ...base, documentCount: Number(row.document_count), limits }
-        }),
+        bases: bases.map((base) => ({ ...base, limits: getConfig().kb.limitsFor(base.slug) })),
       })
     } catch {
       console.error('Knowledge base listing failed.')
@@ -136,14 +168,14 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
 
   router.get('/documents', async (request, response) => {
     if (!requireReadHeader(request, response)) return
-    const base = await generalBase()
-    await listDocuments(base.id, request, response)
+    const base = await generalBase(response)
+    if (base) await listDocuments(base.id, request, response)
   })
 
   router.get('/documents/:id', async (request, response) => {
     if (!requireReadHeader(request, response)) return
-    const base = await generalBase()
-    await getDocument(base.id, request, response)
+    const base = await generalBase(response)
+    if (base) await getDocument(base.id, request, response)
   })
 
   router.use(requireKnowledgeAuth())
@@ -178,7 +210,8 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   })
 
   router.post('/documents', async (request, response) => {
-    const base = await generalBase()
+    const base = await generalBase(response)
+    if (!base) return
     try {
       response.status(201).json(await ingest(base.id, request.body))
     } catch (error) {
@@ -224,8 +257,8 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   })
 
   router.delete('/documents/:id', async (request, response) => {
-    const base = await generalBase()
-    await removeDocument(base.id, request, response)
+    const base = await generalBase(response)
+    if (base) await removeDocument(base.id, request, response)
   })
 
   async function runReembed(baseId: number, request: Request, response: Response) {
@@ -251,8 +284,8 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   })
 
   router.post('/reembed', async (request, response) => {
-    const base = await generalBase()
-    await runReembed(base.id, request, response)
+    const base = await generalBase(response)
+    if (base) await runReembed(base.id, request, response)
   })
 
   return router
