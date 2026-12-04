@@ -101,12 +101,12 @@ export function createMysqlRetrievalStore(getPool: () => { getConnection(): Prom
         const maxChunks = Number(perDocument[0]?.maxChunks ?? 0)
         if (![documentCount, chunkCount, totalBytes, maxChunkBytes, maxEmbeddingBytes, maxChunks]
           .every((value) => Number.isSafeInteger(value) && value >= 0)) {
-          throw new Error('Invalid knowledge collection statistics.')
+          throw new Error('Invalid RAG knowledge base statistics.')
         }
         if (documentCount > MAX_DOCUMENTS || chunkCount > MAX_RETRIEVAL_CHUNKS || maxChunks > MAX_CHUNKS ||
           totalBytes > MAX_RETRIEVAL_BYTES || maxChunkBytes > MAX_STORED_CHUNK_BYTES ||
           maxEmbeddingBytes > MAX_STORED_EMBEDDING_BYTES) {
-          throw new KnowledgeError('Knowledge collection exceeds retrieval limits. Reduce or re-ingest the collection before searching.', 409)
+          throw new KnowledgeError('RAG knowledge base exceeds retrieval limits. Reduce or re-ingest the RAG knowledge base before searching.', 409)
         }
         const [rows] = await connection.query<ChunkRow[]>(`
           SELECT c.id AS chunkId, c.document_id AS documentId, c.chunk_index AS chunkIndex,
@@ -117,7 +117,7 @@ export function createMysqlRetrievalStore(getPool: () => { getConnection(): Prom
           ORDER BY c.document_id, c.chunk_index, c.id
           LIMIT ${MAX_RETRIEVAL_CHUNKS + 1}`)
         signal?.throwIfAborted()
-        if (rows.length !== chunkCount) throw new Error('Knowledge collection changed or contains missing chunks.')
+        if (rows.length !== chunkCount) throw new Error('RAG knowledge base changed or contains missing chunks.')
         await connection.commit()
         transaction = false
         signal?.throwIfAborted()
@@ -232,13 +232,13 @@ export function createRetrievalService(options: {
       const chunks = await store.load(signal)
       signal?.throwIfAborted()
 
-      if (chunks.length > MAX_RETRIEVAL_CHUNKS) throw new Error('Knowledge collection exceeds retrieval limits.')
+      if (chunks.length > MAX_RETRIEVAL_CHUNKS) throw new Error('RAG knowledge base exceeds retrieval limits.')
       if (chunks.length === 0) return { status: 'empty_collection', matches: [] }
 
       const ranked: RetrievedChunk[] = []
       for (const chunk of chunks) {
         if (chunk.embeddingModel !== modelIdentity || chunk.embeddingDimensions !== EMBEDDING_DIMENSIONS) {
-          throw new KnowledgeError('Stored embeddings use a different or unverified model version or dimensions. Re-embed the collection before searching.', 409)
+          throw new KnowledgeError('Stored embeddings use a different or unverified model version or dimensions. Re-embed the RAG knowledge base before searching.', 409)
         }
         if (!Number.isSafeInteger(chunk.documentId) || chunk.documentId <= 0 ||
           !Number.isSafeInteger(chunk.chunkId) || chunk.chunkId <= 0 ||
@@ -248,22 +248,22 @@ export function createRetrievalService(options: {
           (chunk.sourceUrl !== null && typeof chunk.sourceUrl !== 'string') ||
           (chunk.publishedAt !== null && typeof chunk.publishedAt !== 'string') ||
           typeof chunk.embedding !== 'string' || Buffer.byteLength(chunk.embedding) > MAX_STORED_EMBEDDING_BYTES) {
-          throw new Error('Knowledge collection contains invalid chunk data.')
+          throw new Error('RAG knowledge base contains invalid chunk data.')
         }
         if (chunk.sourceUrl !== null) {
           try {
             parseHttpUrl(chunk.sourceUrl)
           } catch {
-            throw new Error('Knowledge collection contains an invalid source URL.')
+            throw new Error('RAG knowledge base contains an invalid source URL.')
           }
         }
         let vector: unknown
         try {
           vector = JSON.parse(chunk.embedding)
         } catch {
-          throw new Error('Knowledge collection contains invalid embedding JSON.')
+          throw new Error('RAG knowledge base contains invalid embedding JSON.')
         }
-        if (!isValidVector(vector)) throw new Error('Knowledge collection contains an invalid embedding.')
+        if (!isValidVector(vector)) throw new Error('RAG knowledge base contains an invalid embedding.')
         const score = cosineSimilarity(query, vector)
         if (score >= MIN_SIMILARITY) {
           ranked.push({

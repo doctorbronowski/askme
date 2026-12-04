@@ -11,8 +11,9 @@ const PREBUILT_QUESTIONS = [
   'How many vacation days does a NotARealCompany Technologies employee receive after seven years of employment?',
   'If a NotARealCompany Technologies sales representative generates $125,000 in monthly sales, including two enterprise customer transactions, what is their total commission?',
   "I'm a software developer who has been employed at NotARealCompany Technologies for eight months. How much reimbursement can I receive for approved AI certifications?",
-  'I work at NotARealCompany Technologies. My father passed away. How much time can I take off work?',
+  "How many days off can I take to attend a family member's memorial service?",
   'Does NotARealCompany Technologies offer a six-month paid sabbatical after ten years of employment?',
+  'What is the capital of Albania?',
 ]
 
 interface ComparisonResult {
@@ -91,8 +92,8 @@ function AskMeRagPage() {
           />
           <p id="question-note" className="question-note">
             {provider === 'ollama'
-              ? 'The “with knowledge” answer searches your articles with local Ollama.'
-              : 'The “with knowledge” answer searches your articles locally, but the matching excerpts are sent to the selected provider over the internet.'}
+              ? 'The answer using the RAG knowledge base searches your articles with local Ollama.'
+              : 'The answer using the RAG knowledge base searches your articles locally, but the matching excerpts are sent to the selected provider over the internet.'}
           </p>
           <button className="ask-button" type="submit" disabled={isLoading || !question}>
             {isLoading ? (
@@ -102,7 +103,7 @@ function AskMeRagPage() {
               </>
             ) : (
               <>
-                Compare with and without knowledge <span aria-hidden="true">↗</span>
+                Compare with and without RAG knowledge base <span aria-hidden="true">↗</span>
               </>
             )}
           </button>
@@ -141,8 +142,8 @@ function AskMeRagPage() {
                   <p>{result.question}</p>
                 </div>
                 <div className="compare-grid">
-                  <CompareCard id="answer-title-without" label="WITHOUT KNOWLEDGE" side={result.without} />
-                  <CompareCard id="answer-title-with" label="WITH KNOWLEDGE" side={result.with} />
+                  <CompareCard id="answer-title-without" label="NOT USING RAG KNOWLEDGE BASE" side={result.without} />
+                  <CompareCard id="answer-title-with" label="USING RAG KNOWLEDGE BASE" side={result.with} />
                 </div>
                 <p className="answer-disclaimer compare-note">
                   AI can make mistakes; double-check important topics with a trusted source.

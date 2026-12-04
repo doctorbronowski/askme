@@ -213,7 +213,7 @@ export function createFAQApp({
       } catch (error) {
         console.error('[/api/capabilities] Database/pool error:', error instanceof Error ? error.message : String(error))
         ragAvailable = false
-        ragUnavailableReason = 'Could not check knowledge collection status.'
+        ragUnavailableReason = 'Could not check RAG knowledge base status.'
       }
 
       response.json({
@@ -347,7 +347,7 @@ export function createFAQApp({
           }
         } catch (error) {
           // Database query failed - this is expected in test environments
-          console.error('Could not query knowledge collection:', error instanceof Error ? error.message : 'unknown error')
+          console.error('Could not query RAG knowledge base:', error instanceof Error ? error.message : 'unknown error')
         }
       }
 
@@ -425,7 +425,7 @@ export function createFAQApp({
         } catch (error) {
           if (controller.signal.aborted) {
             console.error('Knowledge request timed out during retrieval.')
-            response.status(504).json({ error: 'The knowledge request timed out while searching the collection.' })
+            response.status(504).json({ error: 'The knowledge request timed out while searching the RAG knowledge base.' })
           } else {
             const errorMsg = error instanceof Error ? error.message : String(error)
             const errorStack = error instanceof Error ? error.stack : ''
@@ -470,7 +470,7 @@ export function createFAQApp({
             response.status(error instanceof KnowledgeError ? error.status : 503).json({
               error: error instanceof KnowledgeError
                 ? error.message
-                : 'Could not search the knowledge collection. Check MySQL and the embedding model.',
+                : 'Could not search the RAG knowledge base. Check MySQL and the embedding model.',
               details: errorMsg,
               diagnostics: diagnosticMsg,
             })
@@ -480,8 +480,8 @@ export function createFAQApp({
         if (retrieved.status !== 'ok') {
           response.json({
             answer: retrieved.status === 'empty_collection'
-              ? 'The knowledge collection is empty. Add an article before asking with knowledge.'
-              : 'I could not find relevant information in the knowledge collection for this question.',
+              ? 'The RAG knowledge base is empty. Add an article before asking with the RAG knowledge base.'
+              : 'I could not find relevant information in the RAG knowledge base for this question.',
             status: 'insufficient',
             sources: [],
           })
@@ -489,7 +489,7 @@ export function createFAQApp({
         }
         if (retrieved.matches.length === 0) {
           console.error('Knowledge retrieval returned no sources for an answered result.')
-          response.status(503).json({ error: 'Could not search the knowledge collection. Please try again.' })
+          response.status(503).json({ error: 'Could not search the RAG knowledge base. Please try again.' })
           return
         }
 

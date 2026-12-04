@@ -41,7 +41,7 @@ function Dashboard() {
               </span>
               <span className="project-title">Ask Me w/RAG</span>
               <span className="project-description">
-                Pick a prepared question and compare answers with and without the knowledge library.
+                Pick a prepared question and compare answers with and without the RAG knowledge base.
               </span>
             </span>
             <span className="project-arrow" aria-hidden="true">
@@ -75,7 +75,7 @@ function Dashboard() {
                 <span className="local-dot" aria-hidden="true" />
                 LOCAL KNOWLEDGE
               </span>
-              <span className="project-title">Rag Knowledge Library</span>
+              <span className="project-title">RAG Knowledge Base</span>
               <span className="project-description">
                 Add and manage the articles Ask Me can use for grounded answers.
               </span>

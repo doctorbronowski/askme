@@ -134,7 +134,7 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
       response.status(204).end()
     } catch {
       console.error('Knowledge document deletion failed.')
-      response.status(503).json({ error: 'Could not confirm deletion. Refresh the collection before retrying.' })
+      response.status(503).json({ error: 'Could not confirm deletion. Refresh the RAG knowledge base before retrying.' })
     }
   })
 

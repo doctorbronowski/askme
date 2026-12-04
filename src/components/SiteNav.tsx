@@ -16,7 +16,7 @@ function SiteNav({ current }: { current: 'home' | 'ask' | 'askmerag' | 'trigger'
         {import.meta.env.DEV && (
           <a href={appPath('trigger')} aria-current={current === 'trigger' ? 'page' : undefined}>Auto Input</a>
         )}
-        <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Library</a>
+        <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Knowledge Base</a>
       </nav>
     </header>
   )

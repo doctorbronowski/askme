@@ -1,13 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { fetchCapabilities, type Capabilities } from '../api.ts'
-import {
-  errorMessage,
-  requestAnswer,
-  type CompareSide,
-  type FAQMessage,
-  type KnowledgeSource,
-} from '../ask/answerApi.ts'
-import { CompareCard, KnowledgeSources } from './AnswerCards.tsx'
+import { useRef, useState, type FormEvent } from 'react'
+import { errorMessage, requestAnswer, type FAQMessage } from '../ask/answerApi.ts'
 import ProviderSelector, { type ProviderId } from './ProviderSelector.tsx'
 import SiteNav from './SiteNav.tsx'
 
@@ -18,8 +10,6 @@ interface FAQTurn {
   id: string
   question: string
   answer: string
-  sources?: KnowledgeSource[]
-  comparison?: { without: CompareSide; with: CompareSide }
 }
 
 function AskAwayApp() {
@@ -29,21 +19,6 @@ function AskAwayApp() {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [provider, setProvider] = useState<ProviderId>('ollama')
-  const [useKnowledge, setUseKnowledge] = useState(false)
-  const [capabilities, setCapabilities] = useState<Capabilities>({ ragAvailable: true, ragUnavailableReason: null })
-  const [capabilitiesLoading, setCapabilitiesLoading] = useState(true)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetchCapabilities()
-      .then((caps) => setCapabilities(caps))
-      .catch((error) => {
-        console.error('Failed to fetch capabilities:', error)
-        setCapabilities({ ragAvailable: false, ragUnavailableReason: 'Could not check RAG availability.' })
-      })
-      .finally(() => setCapabilitiesLoading(false))
-    return () => controller.abort()
-  }, [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -58,56 +33,21 @@ function AskAwayApp() {
 
     try {
       const history: FAQMessage[] = conversation
-        .filter((turn) => !turn.comparison)
         .slice(-MAX_CONTEXT_MESSAGES / 2)
         .flatMap((turn) => [
           { role: 'user', content: turn.question },
           { role: 'assistant', content: turn.answer },
         ])
-      const { answer, sources } = await requestAnswer(trimmedQuestion, history, provider, useKnowledge)
+      const { answer } = await requestAnswer(trimmedQuestion, history, provider, false)
 
       const id = `turn-${nextTurnId.current++}`
       setConversation((currentConversation) => [
         ...currentConversation,
-        { id, question: trimmedQuestion, answer, sources },
+        { id, question: trimmedQuestion, answer },
       ])
       setQuestion('')
     } catch (requestError) {
       setError(errorMessage(requestError))
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  async function handleCompare() {
-    const trimmedQuestion = question.trim()
-    if (!trimmedQuestion || isLoading) {
-      return
-    }
-
-    setIsLoading(true)
-    setError('')
-
-    const settle = async (knowledge: boolean): Promise<CompareSide> => {
-      try {
-        return await requestAnswer(trimmedQuestion, [], provider, knowledge)
-      } catch (requestError) {
-        return { error: errorMessage(requestError) }
-      }
-    }
-
-    try {
-      const [without, withKnowledge] = await Promise.all([settle(false), settle(true)])
-      if ('error' in without && 'error' in withKnowledge) {
-        setError(withKnowledge.error)
-        return
-      }
-      const id = `turn-${nextTurnId.current++}`
-      setConversation((currentConversation) => [
-        ...currentConversation,
-        { id, question: trimmedQuestion, answer: '', comparison: { without, with: withKnowledge } },
-      ])
-      setQuestion('')
     } finally {
       setIsLoading(false)
     }
@@ -133,38 +73,6 @@ function AskAwayApp() {
               setProvider(nextProvider)
             }}
           />
-          <div className="knowledge-option">
-            <label htmlFor="use-knowledge">
-              <input
-                id="use-knowledge"
-                type="checkbox"
-                checked={useKnowledge && capabilities.ragAvailable}
-                disabled={isLoading || !capabilities.ragAvailable || capabilitiesLoading}
-                aria-describedby="knowledge-hint"
-                onChange={(event) => {
-                  if (conversation.length > 0 &&
-                    !window.confirm('Changing knowledge mode will clear this conversation. Continue?')) return
-                  setConversation([])
-                  setError('')
-                  setUseKnowledge(event.target.checked)
-                }}
-              />
-              Use my RAG knowledge library
-            </label>
-            {capabilitiesLoading ? (
-              <p id="knowledge-hint">Checking RAG availability...</p>
-            ) : !capabilities.ragAvailable ? (
-              <p id="knowledge-hint" style={{ color: '#d32f2f' }}>
-                {capabilities.ragUnavailableReason || 'RAG is not available'}
-              </p>
-            ) : (
-              <p id="knowledge-hint">
-                {provider === 'ollama'
-                  ? 'Optional. Searches your articles with local Ollama; follow-up searches use the current question only.'
-                  : 'Optional. Your articles are searched locally, but the matching excerpts are sent to the selected provider over the internet. Follow-up searches use the current question only.'}
-              </p>
-            )}
-          </div>
           <label htmlFor="question">
             {conversation.length > 0 ? 'What would you like to ask next?' : 'What’s on your mind?'}
           </label>
@@ -207,14 +115,6 @@ function AskAwayApp() {
                 <span aria-hidden="true">↗</span>
               </>
             )}
-          </button>
-          <button
-            className="compare-button"
-            type="button"
-            onClick={handleCompare}
-            disabled={isLoading || !question.trim()}
-          >
-            Compare with and without knowledge
           </button>
         </form>
 
@@ -268,47 +168,25 @@ function AskAwayApp() {
                     <span className="user-label">YOU ASKED</span>
                     <p>{turn.question}</p>
                   </div>
-                  {turn.comparison ? (
-                    <>
-                      <div className="compare-grid">
-                        <CompareCard
-                          id={`answer-title-${turn.id}-without`}
-                          label="WITHOUT KNOWLEDGE"
-                          side={turn.comparison.without}
-                        />
-                        <CompareCard
-                          id={`answer-title-${turn.id}-with`}
-                          label="WITH KNOWLEDGE"
-                          side={turn.comparison.with}
-                        />
+                  <section
+                    className="response-card answer-card"
+                    aria-labelledby={`answer-title-${turn.id}`}
+                  >
+                    <div className="answer-heading">
+                      <span className="response-icon" aria-hidden="true">
+                        ✳
+                      </span>
+                      <div>
+                        <span className="answer-label">YOUR ANSWER</span>
+                        <h2 id={`answer-title-${turn.id}`}>Here’s what we found</h2>
                       </div>
-                      <p className="answer-disclaimer compare-note">
-                        Comparison turns are not used as context for follow-up questions. AI can make
-                        mistakes; double-check important topics with a trusted source.
-                      </p>
-                    </>
-                  ) : (
-                    <section
-                      className="response-card answer-card"
-                      aria-labelledby={`answer-title-${turn.id}`}
-                    >
-                      <div className="answer-heading">
-                        <span className="response-icon" aria-hidden="true">
-                          ✳
-                        </span>
-                        <div>
-                          <span className="answer-label">YOUR ANSWER</span>
-                          <h2 id={`answer-title-${turn.id}`}>Here’s what we found</h2>
-                        </div>
-                      </div>
-                      <p className="answer-copy">{turn.answer}</p>
-                      <KnowledgeSources sources={turn.sources} />
-                      <p className="answer-disclaimer">
-                        AI can make mistakes. For important topics, double-check with a trusted
-                        source.
-                      </p>
-                    </section>
-                  )}
+                    </div>
+                    <p className="answer-copy">{turn.answer}</p>
+                    <p className="answer-disclaimer">
+                      AI can make mistakes. For important topics, double-check with a trusted
+                      source.
+                    </p>
+                  </section>
                 </div>
               ))}
             </section>
