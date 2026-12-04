@@ -1,16 +1,36 @@
 import type { FieldPacket, RowDataPacket } from 'mysql2'
 import type { Pool } from 'mysql2/promise'
-import { createKnowledgePool } from './database.ts'
+import { getConfig, loadConfig } from './config.ts'
+import { getKnowledgePool } from './database.ts'
 import { cosineSimilarity, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
-import { KnowledgeError, MAX_CHUNKS, MAX_DOCUMENTS, parseHttpUrl } from './knowledgeService.ts'
+import { KnowledgeError, parseHttpUrl } from './knowledgeService.ts'
 
-export const MAX_RETRIEVAL_CHUNKS = MAX_DOCUMENTS * MAX_CHUNKS
-export const MAX_RETRIEVAL_BYTES = 64_000_000
-export const MAX_CONTEXT_BYTES = 16_000
-export const MAX_RESULTS = 5
-export const MIN_SIMILARITY = 0.6
-const MAX_STORED_CHUNK_BYTES = 32_000
-const MAX_STORED_EMBEDDING_BYTES = 32_000
+// Built-in defaults, kept for tests and scripts. Runtime behavior always reads getConfig(), so the
+// RAG_* and KB_* environment variables take effect.
+const BUILT_IN = loadConfig({})
+const BUILT_IN_GENERAL = BUILT_IN.kb.limitsFor('general')
+export const MAX_RETRIEVAL_CHUNKS = BUILT_IN_GENERAL.maxDocuments * BUILT_IN_GENERAL.maxChunksPerDocument
+export const MAX_RETRIEVAL_BYTES = BUILT_IN.rag.scanMaxBytes
+export const MAX_CONTEXT_BYTES = BUILT_IN.rag.maxContextBytes
+export const MAX_RESULTS = BUILT_IN.rag.maxResults
+export const MIN_SIMILARITY = BUILT_IN.rag.minSimilarity
+
+function retrievalLimits() {
+  const { kb, rag } = getConfig()
+  const general = kb.limitsFor('general')
+  return {
+    maxDocuments: general.maxDocuments,
+    maxChunksPerDocument: general.maxChunksPerDocument,
+    maxChunks: general.maxDocuments * general.maxChunksPerDocument,
+    maxBytes: rag.scanMaxBytes,
+    maxStoredChunkBytes: kb.maxChunkBytes,
+    maxStoredEmbeddingBytes: kb.maxEmbeddingJsonBytes,
+    maxContextBytes: rag.maxContextBytes,
+    maxResults: rag.maxResults,
+    minSimilarity: rag.minSimilarity,
+    maxQuestionChars: rag.maxQuestionChars,
+  }
+}
 
 export interface StoredChunk {
   chunkId: number
@@ -26,7 +46,7 @@ export interface StoredChunk {
 }
 
 export interface RetrievalStore {
-  load(signal?: AbortSignal): Promise<StoredChunk[]>
+  load(signal?: AbortSignal, baseId?: number): Promise<StoredChunk[]>
 }
 
 export interface RetrievedChunk {
@@ -51,7 +71,7 @@ interface ChunkStatsRow extends RowDataPacket {
 interface PerDocumentRow extends RowDataPacket { maxChunks: number | null }
 interface ChunkRow extends RowDataPacket, StoredChunk {}
 interface RetrievalConnection {
-  query<T extends RowDataPacket[]>(sql: string): Promise<[T, FieldPacket[]]>
+  query<T extends RowDataPacket[]>(sql: string, values?: (string | number)[]): Promise<[T, FieldPacket[]]>
   commit(): Promise<void>
   rollback(): Promise<void>
   release(): void
@@ -60,7 +80,7 @@ interface RetrievalConnection {
 
 export function createMysqlRetrievalStore(getPool: () => { getConnection(): Promise<RetrievalConnection> }): RetrievalStore {
   return {
-    async load(signal) {
+    async load(signal, baseId) {
       const connection = await getPool().getConnection()
       let transaction = false
       let destroyed = false
@@ -79,19 +99,34 @@ export function createMysqlRetrievalStore(getPool: () => { getConnection(): Prom
         await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY')
         transaction = true
         signal?.throwIfAborted()
-        const [documents] = await connection.query<DocumentCountRow[]>('SELECT COUNT(*) AS documentCount FROM knowledge_documents')
+        const baseFilter = baseId === undefined ? '' : ' WHERE knowledge_base_id = ?'
+        const baseValues = baseId === undefined ? [] : [baseId]
+        const [documents] = await connection.query<DocumentCountRow[]>(
+          `SELECT COUNT(*) AS documentCount FROM knowledge_documents${baseFilter}`,
+          baseValues,
+        )
         signal?.throwIfAborted()
         const [stats] = await connection.query<ChunkStatsRow[]>(`
           SELECT COUNT(*) AS chunkCount,
-                 MAX(OCTET_LENGTH(content)) AS maxChunkBytes,
-                 MAX(OCTET_LENGTH(CAST(embedding AS CHAR))) AS maxEmbeddingBytes,
-                 SUM(OCTET_LENGTH(content) + OCTET_LENGTH(CAST(embedding AS CHAR))) AS totalBytes
-          FROM knowledge_chunks`)
+                 MAX(OCTET_LENGTH(c.content)) AS maxChunkBytes,
+                 MAX(OCTET_LENGTH(CAST(c.embedding AS CHAR))) AS maxEmbeddingBytes,
+                 SUM(OCTET_LENGTH(c.content) + OCTET_LENGTH(CAST(c.embedding AS CHAR))) AS totalBytes
+          FROM knowledge_chunks c
+          JOIN knowledge_documents d ON d.id = c.document_id
+          ${baseId === undefined ? '' : 'WHERE d.knowledge_base_id = ?'}`,
+          baseValues,
+        )
         signal?.throwIfAborted()
         const [perDocument] = await connection.query<PerDocumentRow[]>(`
           SELECT MAX(chunkCount) AS maxChunks FROM (
-            SELECT COUNT(*) AS chunkCount FROM knowledge_chunks GROUP BY document_id
-          ) AS per_document`)
+            SELECT COUNT(*) AS chunkCount
+            FROM knowledge_chunks c
+            JOIN knowledge_documents d ON d.id = c.document_id
+            ${baseId === undefined ? '' : 'WHERE d.knowledge_base_id = ?'}
+            GROUP BY c.document_id
+          ) AS per_document`,
+          baseValues,
+        )
         signal?.throwIfAborted()
         const documentCount = Number(documents[0]?.documentCount)
         const chunkCount = Number(stats[0]?.chunkCount)
@@ -103,9 +138,10 @@ export function createMysqlRetrievalStore(getPool: () => { getConnection(): Prom
           .every((value) => Number.isSafeInteger(value) && value >= 0)) {
           throw new Error('Invalid RAG knowledge base statistics.')
         }
-        if (documentCount > MAX_DOCUMENTS || chunkCount > MAX_RETRIEVAL_CHUNKS || maxChunks > MAX_CHUNKS ||
-          totalBytes > MAX_RETRIEVAL_BYTES || maxChunkBytes > MAX_STORED_CHUNK_BYTES ||
-          maxEmbeddingBytes > MAX_STORED_EMBEDDING_BYTES) {
+        const limits = retrievalLimits()
+        if (documentCount > limits.maxDocuments || chunkCount > limits.maxChunks || maxChunks > limits.maxChunksPerDocument ||
+          totalBytes > limits.maxBytes || maxChunkBytes > limits.maxStoredChunkBytes ||
+          maxEmbeddingBytes > limits.maxStoredEmbeddingBytes) {
           throw new KnowledgeError('RAG knowledge base exceeds retrieval limits. Reduce or re-ingest the RAG knowledge base before searching.', 409)
         }
         const [rows] = await connection.query<ChunkRow[]>(`
@@ -114,8 +150,11 @@ export function createMysqlRetrievalStore(getPool: () => { getConnection(): Prom
                  c.embedding_model AS embeddingModel, c.embedding_dimensions AS embeddingDimensions,
                  d.title, d.source_url AS sourceUrl, d.published_at AS publishedAt
           FROM knowledge_chunks c LEFT JOIN knowledge_documents d ON d.id = c.document_id
+          ${baseId === undefined ? '' : 'WHERE d.knowledge_base_id = ?'}
           ORDER BY c.document_id, c.chunk_index, c.id
-          LIMIT ${MAX_RETRIEVAL_CHUNKS + 1}`)
+          LIMIT ${limits.maxChunks + 1}`,
+          baseValues,
+        )
         signal?.throwIfAborted()
         if (rows.length !== chunkCount) throw new Error('RAG knowledge base changed or contains missing chunks.')
         await connection.commit()
@@ -149,12 +188,13 @@ function isValidVector(value: unknown): value is number[] {
 }
 
 function fitMatches(ranked: RetrievedChunk[]): RetrievedChunk[] {
+  const { maxResults, maxContextBytes } = retrievalLimits()
   const matches: RetrievedChunk[] = []
   let used = 2
-  for (const candidate of ranked.slice(0, MAX_RESULTS)) {
+  for (const candidate of ranked.slice(0, maxResults)) {
     const empty = { ...candidate, content: '', truncated: false }
     const overhead = Buffer.byteLength(JSON.stringify(empty), 'utf8') + (matches.length ? 1 : 0)
-    let remaining = MAX_CONTEXT_BYTES - used - overhead
+    let remaining = maxContextBytes - used - overhead
     if (remaining <= 0) break
     let content = ''
     for (const character of candidate.content) {
@@ -180,7 +220,7 @@ export function createRetrievalService(options: {
 } = {}) {
   let pool: Pool | undefined
   const store = options.store ?? createMysqlRetrievalStore(() => {
-    pool ??= createKnowledgePool()
+    pool ??= getKnowledgePool()
     return pool
   })
 
@@ -208,9 +248,10 @@ export function createRetrievalService(options: {
   }
 
   return {
-    async retrieve(question: string, signal?: AbortSignal): Promise<{ status: 'ok' | 'empty_collection' | 'no_relevant_sources'; matches: RetrievedChunk[] }> {
-      if (typeof question !== 'string' || !question.trim() || question.trim().length > 500) {
-        throw new KnowledgeError('Question is required and must be at most 500 characters.')
+    async retrieve(question: string, signal?: AbortSignal, baseId?: number): Promise<{ status: 'ok' | 'empty_collection' | 'no_relevant_sources'; matches: RetrievedChunk[] }> {
+      const limits = retrievalLimits()
+      if (typeof question !== 'string' || !question.trim() || question.trim().length > limits.maxQuestionChars) {
+        throw new KnowledgeError(`Question is required and must be at most ${limits.maxQuestionChars} characters.`)
       }
       signal?.throwIfAborted()
 
@@ -229,10 +270,10 @@ export function createRetrievalService(options: {
       }
       signal?.throwIfAborted()
 
-      const chunks = await store.load(signal)
+      const chunks = await store.load(signal, baseId)
       signal?.throwIfAborted()
 
-      if (chunks.length > MAX_RETRIEVAL_CHUNKS) throw new Error('RAG knowledge base exceeds retrieval limits.')
+      if (chunks.length > limits.maxChunks) throw new Error('RAG knowledge base exceeds retrieval limits.')
       if (chunks.length === 0) return { status: 'empty_collection', matches: [] }
 
       const ranked: RetrievedChunk[] = []
@@ -244,10 +285,10 @@ export function createRetrievalService(options: {
           !Number.isSafeInteger(chunk.chunkId) || chunk.chunkId <= 0 ||
           !Number.isSafeInteger(chunk.chunkIndex) || chunk.chunkIndex < 0 ||
           typeof chunk.title !== 'string' || !chunk.title.trim() || Array.from(chunk.title).length > 255 ||
-          typeof chunk.content !== 'string' || !chunk.content.trim() || Buffer.byteLength(chunk.content) > MAX_STORED_CHUNK_BYTES ||
+          typeof chunk.content !== 'string' || !chunk.content.trim() || Buffer.byteLength(chunk.content) > limits.maxStoredChunkBytes ||
           (chunk.sourceUrl !== null && typeof chunk.sourceUrl !== 'string') ||
           (chunk.publishedAt !== null && typeof chunk.publishedAt !== 'string') ||
-          typeof chunk.embedding !== 'string' || Buffer.byteLength(chunk.embedding) > MAX_STORED_EMBEDDING_BYTES) {
+          typeof chunk.embedding !== 'string' || Buffer.byteLength(chunk.embedding) > limits.maxStoredEmbeddingBytes) {
           throw new Error('RAG knowledge base contains invalid chunk data.')
         }
         if (chunk.sourceUrl !== null) {
@@ -265,7 +306,7 @@ export function createRetrievalService(options: {
         }
         if (!isValidVector(vector)) throw new Error('RAG knowledge base contains an invalid embedding.')
         const score = cosineSimilarity(query, vector)
-        if (score >= MIN_SIMILARITY) {
+        if (score >= limits.minSimilarity) {
           ranked.push({
             chunkId: chunk.chunkId, documentId: chunk.documentId, chunkIndex: chunk.chunkIndex,
             title: chunk.title, sourceUrl: chunk.sourceUrl, publishedAt: chunk.publishedAt,

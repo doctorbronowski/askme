@@ -1,0 +1,246 @@
+// Central, validated runtime configuration. Every tunable limit or timeout lives here and is
+// read from an environment variable; unset (or blank) variables use the built-in default.
+// All values are server-side only: never expose them through VITE_ variables.
+
+export const CEILINGS = {
+  maxDocuments: 10_000,
+  maxChunksPerDocument: 5_000,
+  maxDocumentBytes: 10_000_000,
+} as const
+
+export interface KnowledgeBaseLimits {
+  maxDocuments: number
+  maxChunksPerDocument: number
+  maxDocumentBytes: number
+}
+
+// Phase 1 keeps today's 20-document default for general because retrieval still loads every
+// vector into memory; the planned 200 default lands together with the scaled retrieval phase.
+const BUILT_IN_LIMITS: Record<string, KnowledgeBaseLimits> = {
+  general: { maxDocuments: 20, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+  legal: { maxDocuments: 200, maxChunksPerDocument: 400, maxDocumentBytes: 1_000_000 },
+}
+const FALLBACK_LIMITS: KnowledgeBaseLimits = BUILT_IN_LIMITS.general
+
+export const SLUG_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
+
+export interface AppConfig {
+  kb: {
+    maxChunkBytes: number
+    maxEmbeddingJsonBytes: number
+    chunkWords: number
+    chunkOverlapWords: number
+    embedTotalBudgetMs: number
+    embedCallTimeoutMs: number
+    reembedTimeoutMs: number
+    reembedMaxChunks: number
+    lockWaitSeconds: number
+    documentsPageSize: number
+    jsonBodyLimit: string
+    limitsFor(slug: string): KnowledgeBaseLimits
+  }
+  rag: {
+    maxResults: number
+    maxContextBytes: number
+    minSimilarity: number
+    maxQuestionChars: number
+    scanMaxBytes: number
+  }
+  answer: {
+    jsonBodyLimit: string
+    apiJsonBodyLimit: string
+    maxHistoryMessages: number
+    maxHistoryMessageChars: number
+    rateLimit: number
+    rateWindowMs: number
+  }
+  articleImport: {
+    maxResponseBytes: number
+    maxRedirects: number
+    timeoutMs: number
+    maxTags: number
+  }
+  unlock: {
+    rateLimit: number
+    rateWindowMs: number
+    bodyLimit: string
+    maxPasswordChars: number
+    sessionHours: number
+  }
+  timeouts: {
+    ollamaMs: number
+    knowledgeOllamaMs: number
+    knowledgeRequestMs: number
+    healthCheckMs: number
+    hostedProviderMs: number
+    embeddingProviderMs: number
+    embeddingIdentityCheckMs: number
+  }
+  db: { poolSize: number }
+  askMeRagBaseSlug: string
+  legalBaseSlug: string
+}
+
+type Env = Record<string, string | undefined>
+interface Range { min: number; max: number }
+
+class Collector {
+  readonly errors: string[] = []
+  readonly env: Env
+
+  constructor(env: Env) {
+    this.env = env
+  }
+
+  raw(name: string): string | undefined {
+    const value = this.env[name]
+    return value === undefined || value.trim() === '' ? undefined : value.trim()
+  }
+
+  int(name: string, fallback: number, { min, max }: Range): number {
+    const value = this.raw(name)
+    if (value === undefined) return fallback
+    const parsed = Number(value)
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+      this.errors.push(`${name} must be an integer between ${min} and ${max}.`)
+      return fallback
+    }
+    return parsed
+  }
+
+  number(name: string, fallback: number, { min, max }: Range): number {
+    const value = this.raw(name)
+    if (value === undefined) return fallback
+    const parsed = Number(value)
+    if (!/^\d*\.?\d+$/.test(value) || !Number.isFinite(parsed) || parsed < min || parsed > max) {
+      this.errors.push(`${name} must be a number between ${min} and ${max}.`)
+      return fallback
+    }
+    return parsed
+  }
+
+  // Express body-size strings such as "768kb" or "2mb".
+  size(name: string, fallback: string): string {
+    const value = this.raw(name)
+    if (value === undefined) return fallback
+    if (!/^[1-9]\d{0,6}(b|kb|mb)$/i.test(value)) {
+      this.errors.push(`${name} must look like 768kb, 2mb or 1000b.`)
+      return fallback
+    }
+    return value.toLowerCase()
+  }
+}
+
+function envBaseSlug(c: Collector, name: string, fallback: string): string {
+  const value = c.raw(name) ?? fallback
+  if (!SLUG_PATTERN.test(value)) c.errors.push(`${name} must be a valid knowledge base slug.`)
+  return value
+}
+
+function limitsForSlug(slug: string, collector: Collector): KnowledgeBaseLimits {
+  if (!SLUG_PATTERN.test(slug)) throw new Error('Invalid knowledge base slug.')
+  const prefix = `KB_${slug.toUpperCase()}_`
+  const base = BUILT_IN_LIMITS[slug] ?? FALLBACK_LIMITS
+  // Resolution order: KB_<SLUG>_* -> KB_DEFAULT_* -> built-in defaults.
+  const resolve = (suffix: string, builtIn: number, range: Range) =>
+    collector.int(`${prefix}${suffix}`, collector.int(`KB_DEFAULT_${suffix}`, builtIn, range), range)
+  return {
+    maxDocuments: resolve('MAX_DOCUMENTS', base.maxDocuments, { min: 1, max: CEILINGS.maxDocuments }),
+    maxChunksPerDocument: resolve('MAX_CHUNKS_PER_DOCUMENT', base.maxChunksPerDocument, { min: 1, max: CEILINGS.maxChunksPerDocument }),
+    maxDocumentBytes: resolve('MAX_DOCUMENT_BYTES', base.maxDocumentBytes, { min: 1_000, max: CEILINGS.maxDocumentBytes }),
+  }
+}
+
+export function loadConfig(env: Env = process.env): AppConfig {
+  const c = new Collector(env)
+  const ms = (name: string, fallback: number, max = 2_147_483_647): number => c.int(name, fallback, { min: 1, max })
+
+  const chunkWords = c.int('KB_CHUNK_WORDS', 200, { min: 20, max: 2_000 })
+  const chunkOverlapWords = c.int('KB_CHUNK_OVERLAP_WORDS', 30, { min: 0, max: 1_999 })
+  if (chunkOverlapWords >= chunkWords) c.errors.push('KB_CHUNK_OVERLAP_WORDS must be smaller than KB_CHUNK_WORDS.')
+
+  // Validate the known bases now so bad values stop the server at startup; other slugs are
+  // validated the first time they are used.
+  const known = new Map<string, KnowledgeBaseLimits>()
+  for (const slug of Object.keys(BUILT_IN_LIMITS)) known.set(slug, limitsForSlug(slug, c))
+
+  const config: AppConfig = {
+    kb: {
+      maxChunkBytes: c.int('KB_MAX_CHUNK_BYTES', 32_000, { min: 1_000, max: 1_000_000 }),
+      maxEmbeddingJsonBytes: c.int('KB_MAX_EMBEDDING_JSON_BYTES', 32_000, { min: 1_000, max: 1_000_000 }),
+      chunkWords,
+      chunkOverlapWords,
+      embedTotalBudgetMs: ms('KB_EMBED_TOTAL_BUDGET_MS', 300_000, 3_600_000),
+      embedCallTimeoutMs: ms('KB_EMBED_CALL_TIMEOUT_MS', 60_000, 600_000),
+      reembedTimeoutMs: ms('KB_REEMBED_TIMEOUT_MS', 300_000, 3_600_000),
+      reembedMaxChunks: c.int('KB_REEMBED_MAX_CHUNKS', 3_000, { min: 1, max: 10_000 }),
+      lockWaitSeconds: c.int('KB_LOCK_WAIT_SECONDS', 5, { min: 0, max: 60 }),
+      documentsPageSize: c.int('KB_DOCUMENTS_PAGE_SIZE', 10, { min: 1, max: 100 }),
+      jsonBodyLimit: c.size('KB_JSON_BODY_LIMIT', '768kb'),
+      limitsFor(slug) {
+        const cached = known.get(slug)
+        if (cached) return cached
+        const lateCollector = new Collector(env)
+        const limits = limitsForSlug(slug, lateCollector)
+        if (lateCollector.errors.length) throw new Error(lateCollector.errors.join(' '))
+        known.set(slug, limits)
+        return limits
+      },
+    },
+    rag: {
+      maxResults: c.int('RAG_MAX_RESULTS', 5, { min: 1, max: 50 }),
+      maxContextBytes: c.int('RAG_MAX_CONTEXT_BYTES', 16_000, { min: 1_000, max: 1_000_000 }),
+      minSimilarity: c.number('RAG_MIN_SIMILARITY', 0.6, { min: 0, max: 1 }),
+      maxQuestionChars: c.int('RAG_MAX_QUESTION_CHARS', 500, { min: 1, max: 10_000 }),
+      scanMaxBytes: c.int('RAG_SCAN_MAX_BYTES', 64_000_000, { min: 1_000_000, max: 2_000_000_000 }),
+    },
+    answer: {
+      jsonBodyLimit: c.size('ANSWER_JSON_BODY_LIMIT', '256kb'),
+      apiJsonBodyLimit: c.size('API_JSON_BODY_LIMIT', '64kb'),
+      maxHistoryMessages: c.int('ANSWER_MAX_HISTORY_MESSAGES', 10, { min: 0, max: 100 }),
+      maxHistoryMessageChars: c.int('ANSWER_MAX_HISTORY_MESSAGE_CHARS', 4_000, { min: 1, max: 100_000 }),
+      rateLimit: c.int('ANSWER_RATE_LIMIT', 10, { min: 1, max: 100_000 }),
+      rateWindowMs: ms('ANSWER_RATE_WINDOW_MS', 60_000),
+    },
+    articleImport: {
+      maxResponseBytes: c.int('ARTICLE_IMPORT_MAX_RESPONSE_BYTES', 30_000_000, { min: 1_000_000, max: 500_000_000 }),
+      maxRedirects: c.int('ARTICLE_IMPORT_MAX_REDIRECTS', 3, { min: 0, max: 10 }),
+      timeoutMs: ms('ARTICLE_IMPORT_TIMEOUT_MS', 15_000, 120_000),
+      maxTags: c.int('ARTICLE_IMPORT_MAX_TAGS', 50_000, { min: 1_000, max: 1_000_000 }),
+    },
+    unlock: {
+      rateLimit: c.int('KNOWLEDGE_UNLOCK_RATE_LIMIT', 5, { min: 1, max: 1_000 }),
+      rateWindowMs: ms('KNOWLEDGE_UNLOCK_RATE_WINDOW_MS', 900_000, 86_400_000),
+      bodyLimit: c.size('KNOWLEDGE_UNLOCK_BODY_LIMIT', '1kb'),
+      maxPasswordChars: c.int('KNOWLEDGE_MAX_PASSWORD_CHARS', 1_000, { min: 8, max: 10_000 }),
+      sessionHours: c.int('KNOWLEDGE_ADMIN_SESSION_HOURS', 8, { min: 1, max: 720 }),
+    },
+    timeouts: {
+      ollamaMs: ms('OLLAMA_TIMEOUT_MS', 60_000),
+      knowledgeOllamaMs: ms('KNOWLEDGE_OLLAMA_TIMEOUT_MS', 60_000),
+      knowledgeRequestMs: ms('KNOWLEDGE_REQUEST_TIMEOUT_MS', 75_000),
+      healthCheckMs: ms('HEALTH_CHECK_TIMEOUT_MS', 3_000, 120_000),
+      hostedProviderMs: ms('HOSTED_PROVIDER_TIMEOUT_MS', 60_000),
+      embeddingProviderMs: ms('EMBEDDING_PROVIDER_TIMEOUT_MS', 60_000),
+      embeddingIdentityCheckMs: ms('EMBEDDING_IDENTITY_CHECK_TIMEOUT_MS', 5_000, 120_000),
+    },
+    db: { poolSize: c.int('DB_POOL_SIZE', 5, { min: 1, max: 50 }) },
+    askMeRagBaseSlug: envBaseSlug(c, 'ASK_ME_RAG_BASE_SLUG', 'general'),
+    legalBaseSlug: envBaseSlug(c, 'LEGAL_BASE_SLUG', 'legal'),
+  }
+
+  if (c.errors.length) throw new Error(`Invalid configuration:\n- ${[...new Set(c.errors)].join('\n- ')}`)
+  return config
+}
+
+let current: AppConfig | undefined
+
+export function getConfig(): AppConfig {
+  current ??= loadConfig(process.env)
+  return current
+}
+
+// Used at startup (index.ts) to fail fast, and by tests to inject a specific configuration.
+export function setConfig(config: AppConfig | undefined): void {
+  current = config
+}

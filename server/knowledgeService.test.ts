@@ -4,6 +4,7 @@ import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
 import type { EmbeddingProvider } from './embeddingService.ts'
 import {
   createKnowledgeService, createMysqlKnowledgeStore, MAX_DOCUMENT_BYTES, validateDocument,
+  type KnowledgeDocument,
 } from './knowledgeService.ts'
 
 const document = { title: ' Article ', content: 'one two three', sourceUrl: 'https://example.com/a', publishedAt: '2024-02-29' }
@@ -85,9 +86,13 @@ describe('knowledge ingestion', () => {
     let saved = false
     const service = createKnowledgeService({
       provider,
-      store: { async save(saved_doc, chunks, embeddings) {
+      store: { async save(...args: unknown[]) {
         saved = true
-        assert.equal(saved_doc.title, 'Article')
+        const compatibility = typeof args[0] !== 'number'
+        const savedDoc = (compatibility ? args[0] : args[2]) as KnowledgeDocument
+        const chunks = (compatibility ? args[1] : args[3]) as string[]
+        const embeddings = (compatibility ? args[2] : args[4]) as number[][] 
+        assert.equal(savedDoc.title, 'Article')
         assert.equal(chunks.length, 2)
         assert.equal(embeddings.length, 2)
         return 42
@@ -174,7 +179,7 @@ describe('knowledge MySQL store', () => {
   it('commits document and chunks together under the collection lock', async () => {
     const { connection, calls } = fakeConnection()
     const store = createMysqlKnowledgeStore(() => ({ async getConnection() { return connection } }))
-    const id = await store.save(validateDocument(document), ['one', 'two'], [vector, vector], modelIdentity)
+    const id = await store.save(1, 'general', validateDocument(document), ['one', 'two'], [vector, vector], modelIdentity)
     assert.equal(id, 7)
     assert.deepEqual(calls, ['lock', 'begin', 'count', 'models', 'document', 'chunk', 'chunk', 'commit', 'unlock', 'release'])
   })
@@ -183,7 +188,7 @@ describe('knowledge MySQL store', () => {
     for (const options of [{ failChunk: true }, { count: 20 }, { differentModel: true }]) {
       const { connection, calls } = fakeConnection(options)
       const store = createMysqlKnowledgeStore(() => ({ async getConnection() { return connection } }))
-      await assert.rejects(store.save(validateDocument(document), ['one'], [vector], modelIdentity))
+      await assert.rejects(store.save(1, 'general', validateDocument(document), ['one'], [vector], modelIdentity))
       assert.ok(calls.includes('rollback'))
       assert.ok(!calls.includes('commit'))
       assert.deepEqual(calls.slice(-2), ['unlock', 'release'])
@@ -195,7 +200,7 @@ describe('knowledge MySQL store', () => {
     for (const options of [{ failChunk: true, failRollback: true }, { failUnlock: true }]) {
       const { connection, calls } = fakeConnection(options)
       const store = createMysqlKnowledgeStore(() => ({ async getConnection() { return connection } }))
-      await assert.rejects(store.save(validateDocument(document), ['one'], [vector], modelIdentity), /could not be confirmed|may have been saved/)
+      await assert.rejects(store.save(1, 'general', validateDocument(document), ['one'], [vector], modelIdentity), /could not be confirmed|may have been saved/)
       assert.ok(calls.includes('destroy'))
       assert.ok(!calls.includes('release'))
     }

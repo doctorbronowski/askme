@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import express, { type Request, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
+import { getConfig } from './config.ts'
 
 declare global {
   namespace Express {
@@ -72,7 +73,7 @@ export function validateAuthConfig(options: KnowledgeAuthOptions): {
 
 export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Router {
   const router = express.Router()
-  const { password, sessionSecret, sessionHoursMs = 8 * 60 * 60 * 1000, trustProxy, basePath = '' } = options
+  const { password, sessionSecret, sessionHoursMs = getConfig().unlock.sessionHours * 60 * 60 * 1000, trustProxy, basePath = '' } = options
 
   const config = validateAuthConfig(options)
   if (!config.enabled) {
@@ -86,13 +87,14 @@ export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Ro
     return router
   }
 
-  // Rate limiter for unlock attempts (5 per 15 minutes per IP)
+  // Rate limiter for unlock attempts (KNOWLEDGE_UNLOCK_RATE_LIMIT per KNOWLEDGE_UNLOCK_RATE_WINDOW_MS per IP)
   // When trustProxy is enabled via app.set('trust proxy'), express automatically handles X-Forwarded-For via req.ip
   // The express-rate-limit library has strict IPv6 validation for custom keyGenerators, so we let it use the default
   void trustProxy // Suppress unused variable warning (passed through options for consistency)
+  const unlockSettings = getConfig().unlock
   const unlockLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    limit: 5,
+    windowMs: unlockSettings.rateWindowMs,
+    limit: unlockSettings.rateLimit,
     skip: (req) => req.method !== 'POST',
     standardHeaders: false,
     store: undefined,
@@ -103,7 +105,7 @@ export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Ro
 
   router.use(unlockLimiter)
 
-  router.post('/unlock', express.json({ limit: '1kb' }), async (req: Request, res: Response) => {
+  router.post('/unlock', express.json({ limit: unlockSettings.bodyLimit }), async (req: Request, res: Response) => {
     if (!password || !sessionSecret) {
       res.status(403).json({ error: 'Uploading is disabled on this server.' })
       return
@@ -115,7 +117,7 @@ export function createAuthRouter(options: KnowledgeAuthOptions = {}): express.Ro
     }
 
     const { password: providedPassword } = req.body
-    if (providedPassword.length === 0 || providedPassword.length > 1000) {
+    if (providedPassword.length === 0 || providedPassword.length > unlockSettings.maxPasswordChars) {
       res.status(401).json({ error: 'Invalid password.' })
       return
     }

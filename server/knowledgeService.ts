@@ -1,15 +1,20 @@
 import type { Pool } from 'mysql2/promise'
 import type { FieldPacket, ResultSetHeader, RowDataPacket } from 'mysql2'
 import { chunkText } from './chunkingService.ts'
-import { createKnowledgePool } from './database.ts'
+import { getConfig, loadConfig } from './config.ts'
+import { getKnowledgePool } from './database.ts'
 import { configuredEmbeddingProvider, EMBEDDING_DIMENSIONS, type EmbeddingProvider, resolveEmbeddingProvider } from './embeddingService.ts'
+import { resolveBaseById } from './knowledgeBases.ts'
 
-export const MAX_DOCUMENT_BYTES = 100_000
-export const MAX_CHUNKS = 80
-export const MAX_DOCUMENTS = 20
-const MAX_CHUNK_BYTES = 32_000
-const MAX_EMBEDDING_TIME_MS = 300_000
-const LOCK_NAME = 'hypori_knowledge_ingestion'
+// Built-in defaults for the general base, kept for tests and scripts. Runtime limits always come
+// from getConfig() so they honor the KB_* environment variables.
+const BUILT_IN_GENERAL = loadConfig({}).kb.limitsFor('general')
+export const MAX_DOCUMENT_BYTES = BUILT_IN_GENERAL.maxDocumentBytes
+export const MAX_CHUNKS = BUILT_IN_GENERAL.maxChunksPerDocument
+export const MAX_DOCUMENTS = BUILT_IN_GENERAL.maxDocuments
+function generalLimits() {
+  return getConfig().kb.limitsFor('general')
+}
 
 export class KnowledgeError extends Error {
   status: number
@@ -42,7 +47,7 @@ export function parseHttpUrl(value: string): URL {
   return url
 }
 
-export function validateDocument(input: unknown): KnowledgeDocument {
+export function validateDocument(input: unknown, baseLimits = generalLimits()): KnowledgeDocument {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new KnowledgeError('A document object is required.')
   }
@@ -53,8 +58,9 @@ export function validateDocument(input: unknown): KnowledgeDocument {
   if (typeof content !== 'string' || !content.trim()) {
     throw new KnowledgeError('Article content is required.')
   }
-  if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) {
-    throw new KnowledgeError(`Article content must be at most ${MAX_DOCUMENT_BYTES} UTF-8 bytes.`, 413)
+  const limits = baseLimits
+  if (Buffer.byteLength(content, 'utf8') > limits.maxDocumentBytes) {
+    throw new KnowledgeError(`Article content must be at most ${limits.maxDocumentBytes} UTF-8 bytes.`, 413)
   }
   let normalizedUrl: string | null = null
   if (sourceUrl !== undefined && sourceUrl !== null && sourceUrl !== '') {
@@ -76,6 +82,7 @@ export function validateDocument(input: unknown): KnowledgeDocument {
 }
 
 export interface KnowledgeStore {
+  save(baseId: number, baseSlug: string, document: KnowledgeDocument, chunks: string[], embeddings: number[][], modelIdentity: string): Promise<number>
   save(document: KnowledgeDocument, chunks: string[], embeddings: number[][], modelIdentity: string): Promise<number>
 }
 
@@ -91,7 +98,7 @@ interface ModelRow extends RowDataPacket {
 }
 
 interface KnowledgeConnection {
-  query<T extends RowDataPacket[]>(sql: string, values?: string[]): Promise<[T, FieldPacket[]]>
+  query<T extends RowDataPacket[]>(sql: string, values?: (string | number)[]): Promise<[T, FieldPacket[]]>
   execute<T extends ResultSetHeader = ResultSetHeader>(sql: string, values: (string | number | null)[]): Promise<[T, FieldPacket[]]>
   beginTransaction(): Promise<void>
   commit(): Promise<void>
@@ -102,7 +109,13 @@ interface KnowledgeConnection {
 
 export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Promise<KnowledgeConnection> }): KnowledgeStore {
   return {
-    async save(document, chunks, embeddings, modelIdentity) {
+    async save(...args: unknown[]) {
+      const baseId = typeof args[0] === 'number' ? args[0] as number : 1
+      const baseSlug = typeof args[0] === 'number' ? args[1] as string : 'general'
+      const document = (typeof args[0] === 'number' ? args[2] : args[0]) as KnowledgeDocument
+      const chunks = (typeof args[0] === 'number' ? args[3] : args[1]) as string[]
+      const embeddings = (typeof args[0] === 'number' ? args[4] : args[2]) as number[][] 
+      const modelIdentity = (typeof args[0] === 'number' ? args[5] : args[3]) as string
       const connection = await getPool().getConnection()
       let locked = false
       let transaction = false
@@ -111,26 +124,36 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
       let failure: unknown
       let documentId: number | undefined
       try {
-        const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, 5) AS acquired', [LOCK_NAME])
+        const lockName = `hypori_kb_${baseId}`
+        const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, ?) AS acquired', [lockName, getConfig().kb.lockWaitSeconds])
         if (lockRows[0]?.acquired !== 1) {
           throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
         }
         locked = true
         await connection.beginTransaction()
         transaction = true
-        const [rows] = await connection.query<CountRow[]>('SELECT COUNT(*) AS count FROM knowledge_documents')
-        if (rows[0].count >= MAX_DOCUMENTS) {
-          throw new KnowledgeError(`The RAG knowledge base is limited to ${MAX_DOCUMENTS} articles.`, 409)
+        const [rows] = await connection.query<CountRow[]>(
+          'SELECT COUNT(*) AS count FROM knowledge_documents WHERE knowledge_base_id = ?',
+          [String(baseId)],
+        )
+        const { maxDocuments } = getConfig().kb.limitsFor(baseSlug)
+        if (rows[0].count >= maxDocuments) {
+          throw new KnowledgeError(`The RAG knowledge base is limited to ${maxDocuments} articles.`, 409)
         }
         const [models] = await connection.query<ModelRow[]>(
-          'SELECT DISTINCT embedding_model, embedding_dimensions FROM knowledge_chunks LIMIT 2',
+          `SELECT DISTINCT c.embedding_model, c.embedding_dimensions
+           FROM knowledge_chunks c
+           JOIN knowledge_documents d ON d.id = c.document_id
+           WHERE d.knowledge_base_id = ?
+           LIMIT 2`,
+          [String(baseId)],
         )
         if (models.some((model) => model.embedding_model !== modelIdentity || model.embedding_dimensions !== EMBEDDING_DIMENSIONS)) {
           throw new KnowledgeError('Stored embeddings use a different or unverified model version. Re-embed the RAG knowledge base before adding articles.', 409)
         }
         const [result] = await connection.execute<ResultSetHeader>(
-          'INSERT INTO knowledge_documents (title, content, source_url, published_at) VALUES (?, ?, ?, ?)',
-          [document.title, document.content, document.sourceUrl, document.publishedAt],
+          'INSERT INTO knowledge_documents (knowledge_base_id, title, content, source_url, published_at, embedding_model) VALUES (?, ?, ?, ?, ?, ?)',
+          [baseId, document.title, document.content, document.sourceUrl, document.publishedAt, modelIdentity],
         )
         for (let index = 0; index < chunks.length; index++) {
           await connection.execute(
@@ -159,7 +182,7 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
       }
       if (locked) {
         try {
-          const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
+          const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`hypori_kb_${baseId}`])
           if (rows[0]?.acquired !== 1) throw new Error('Could not release knowledge ingestion lock.')
         } catch (error) {
           connection.destroy()
@@ -185,7 +208,7 @@ export function createKnowledgeService(options: {
 } = {}) {
   let pool: Pool | undefined
   const store = options.store ?? createMysqlKnowledgeStore(() => {
-    pool ??= createKnowledgePool()
+    pool ??= getKnowledgePool()
     return pool
   })
 
@@ -216,23 +239,32 @@ export function createKnowledgeService(options: {
     }
   }
 
-  let busy = false
+  const busy = new Map<number, boolean>()
   return {
-    async ingest(input: unknown) {
-      const document = validateDocument(input)
-      const chunks = chunkText(document.content)
-      if (chunks.length > MAX_CHUNKS) {
-        throw new KnowledgeError(`Article exceeds the limit of ${MAX_CHUNKS} chunks.`, 413)
+    async ingest(baseIdOrInput: number | unknown, input?: unknown) {
+      const compatibility = typeof baseIdOrInput !== 'number'
+      const baseId = compatibility ? 1 : baseIdOrInput as number
+      const documentInput = compatibility ? baseIdOrInput : input
+      const base = compatibility || typeof process.env.DB_USER !== 'string' || typeof process.env.DB_PASSWORD !== 'string'
+        ? { id: 1, slug: 'general', name: 'General', limits: generalLimits() }
+        : await resolveBaseById(baseId)
+      const { kb } = getConfig()
+      const limits = base.limits
+      const document = validateDocument(documentInput, limits)
+      const chunks = chunkText(document.content, kb.chunkWords, kb.chunkOverlapWords)
+      if (chunks.length > limits.maxChunksPerDocument) {
+        throw new KnowledgeError(`Article exceeds the limit of ${limits.maxChunksPerDocument} chunks.`, 413)
       }
-      if (chunks.some((chunk) => Buffer.byteLength(chunk, 'utf8') > MAX_CHUNK_BYTES)) {
-        throw new KnowledgeError(`An article chunk exceeds ${MAX_CHUNK_BYTES} UTF-8 bytes.`, 413)
+      if (chunks.some((chunk) => Buffer.byteLength(chunk, 'utf8') > kb.maxChunkBytes)) {
+        throw new KnowledgeError(`An article chunk exceeds ${kb.maxChunkBytes} UTF-8 bytes.`, 413)
       }
-      if (busy) throw new KnowledgeError('Another article is being ingested. Please try again.', 503)
-      busy = true
+      if (busy.get(baseId)) throw new KnowledgeError('Another article is being ingested. Please try again.', 503)
+      busy.set(baseId, true)
       try {
         const provider = await getProvider()
         const embeddings: number[][] = []
-        const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+        const deadline = performance.now() + kb.embedTotalBudgetMs
+        const budgetMessage = `Article embedding exceeded the ${Math.round(kb.embedTotalBudgetMs / 1000)}-second limit.`
 
         let modelIdentity: string
         try {
@@ -244,9 +276,9 @@ export function createKnowledgeService(options: {
 
         for (const chunk of chunks) {
           const remaining = deadline - performance.now()
-          if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
+          if (remaining <= 0) throw new KnowledgeError(budgetMessage, 503)
           try {
-            embeddings.push(await provider.embed(chunk, 'document', { timeoutMs: Math.min(60_000, remaining) }))
+            embeddings.push(await provider.embed(chunk, 'document', { timeoutMs: Math.min(kb.embedCallTimeoutMs, remaining) }))
           } catch {
             console.error('Knowledge embedding generation failed.')
             throw new KnowledgeError('Embedding failed. Check your embedding provider and try again.', 503)
@@ -254,7 +286,7 @@ export function createKnowledgeService(options: {
         }
 
         const remaining = deadline - performance.now()
-        if (remaining <= 0) throw new KnowledgeError('Article embedding exceeded the five-minute limit.', 503)
+        if (remaining <= 0) throw new KnowledgeError(budgetMessage, 503)
 
         let currentIdentity: string
         try {
@@ -268,25 +300,35 @@ export function createKnowledgeService(options: {
           throw new KnowledgeError('The embedding model changed during ingestion. Retry the article.', 503)
         }
 
-        const id = await store.save(document, chunks, embeddings, modelIdentity)
+        const id = compatibility
+          ? await store.save(document, chunks, embeddings, modelIdentity)
+          : await store.save(baseId, base.slug, document, chunks, embeddings, modelIdentity)
         return { id, chunkCount: chunks.length }
       } finally {
-        busy = false
+        busy.delete(baseId)
       }
     },
 
-    async reembed(targetModel: 'ollama' | 'gemini') {
-      if (busy) throw new KnowledgeError('Another operation is in progress. Please try again.', 503)
-      busy = true
+    async reembed(baseIdOrTarget: number | 'ollama' | 'gemini', targetModel?: 'ollama' | 'gemini') {
+      const compatibility = typeof baseIdOrTarget !== 'number'
+      const baseId = compatibility ? 1 : baseIdOrTarget
+      const resolvedTarget = compatibility ? baseIdOrTarget : targetModel
+      if (resolvedTarget !== 'ollama' && resolvedTarget !== 'gemini') {
+        throw new KnowledgeError('Target must be "ollama" or "gemini".', 400)
+      }
+      const target = resolvedTarget
+      if (busy.get(baseId)) throw new KnowledgeError('Another operation is in progress. Please try again.', 503)
+      busy.set(baseId, true)
       try {
-        const connection = await (pool ?? createKnowledgePool()).getConnection()
+        const connection = await (pool ?? getKnowledgePool()).getConnection()
         let locked = false
         let transaction = false
         let destroyed = false
 
         try {
           // Acquire lock
-          const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, 5) AS acquired', [LOCK_NAME])
+          const lockName = `hypori_kb_${baseId}`
+          const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, ?) AS acquired', [lockName, getConfig().kb.lockWaitSeconds])
           if (lockRows[0]?.acquired !== 1) {
             throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
           }
@@ -294,6 +336,20 @@ export function createKnowledgeService(options: {
 
           await connection.beginTransaction()
           transaction = true
+
+          const [countRows] = await connection.query<CountRow[]>(
+            `SELECT COUNT(*) AS count
+             FROM knowledge_chunks c
+             JOIN knowledge_documents d ON d.id = c.document_id
+             WHERE d.knowledge_base_id = ?`,
+            [baseId],
+          )
+          if (Number(countRows[0]?.count ?? 0) > getConfig().kb.reembedMaxChunks) {
+            throw new KnowledgeError(
+              `Re-embedding is limited to ${getConfig().kb.reembedMaxChunks} chunks per operation.`,
+              413,
+            )
+          }
 
           // Get all chunks and their contents
           const [chunks] = await connection.query<
@@ -303,7 +359,13 @@ export function createKnowledgeService(options: {
                 content: string
               }
             >
-          >('SELECT id, content FROM knowledge_chunks ORDER BY document_id, chunk_index')
+          >(`SELECT c.id, c.content
+             FROM knowledge_chunks c
+             JOIN knowledge_documents d ON d.id = c.document_id
+             WHERE d.knowledge_base_id = ?
+             ORDER BY c.document_id, c.chunk_index
+             LIMIT ?`,
+          [baseId, getConfig().kb.reembedMaxChunks])
 
           if (chunks.length === 0) {
             throw new KnowledgeError('The RAG knowledge base is empty.', 409)
@@ -311,7 +373,7 @@ export function createKnowledgeService(options: {
 
           // Resolve target provider
           const targetProvider = resolveEmbeddingProvider(
-            targetModel === 'ollama' ? 'nomic-embed-text@dummy' : 'gemini-embedding-001@768',
+            target === 'ollama' ? 'nomic-embed-text@dummy' : 'gemini-embedding-001@768',
           )
 
           let targetIdentity: string
@@ -319,12 +381,12 @@ export function createKnowledgeService(options: {
             targetIdentity = await targetProvider.identity()
           } catch {
             console.error('Knowledge re-embed target model lookup failed.')
-            throw new KnowledgeError(`Cannot identify the target embedding model. Check that ${targetModel} is configured and accessible.`, 503)
+            throw new KnowledgeError(`Cannot identify the target embedding model. Check that ${target} is configured and accessible.`, 503)
           }
 
           // Embed all chunks with target provider
           const textContents = chunks.map((chunk) => chunk.content)
-          const deadline = performance.now() + MAX_EMBEDDING_TIME_MS
+          const deadline = performance.now() + getConfig().kb.reembedTimeoutMs
           const remaining = deadline - performance.now()
 
           if (remaining <= 0) throw new KnowledgeError('Re-embed exceeded the time limit.', 503)
@@ -332,7 +394,7 @@ export function createKnowledgeService(options: {
           let newEmbeddings: number[][]
           try {
             newEmbeddings = await targetProvider.batchEmbed(textContents, 'document', {
-              timeoutMs: Math.min(remaining, 300_000),
+              timeoutMs: remaining,
             })
           } catch (embedError) {
             console.error('Knowledge re-embed generation failed.')
@@ -353,7 +415,7 @@ export function createKnowledgeService(options: {
             throw new KnowledgeError('The embedding model changed during re-embedding. Retry the operation.', 503)
           }
 
-          // Update all chunks in a single transaction
+          // Update only chunks belonging to this base
           for (let i = 0; i < chunks.length; i++) {
             await connection.execute(
               `UPDATE knowledge_chunks 
@@ -364,7 +426,10 @@ export function createKnowledgeService(options: {
           }
 
           // Update all documents' embedding_model field
-          await connection.execute('UPDATE knowledge_documents SET embedding_model = ?', [targetIdentity])
+          await connection.execute(
+            'UPDATE knowledge_documents SET embedding_model = ? WHERE knowledge_base_id = ?',
+            [targetIdentity, baseId],
+          )
 
           await connection.commit()
           transaction = false
@@ -385,7 +450,7 @@ export function createKnowledgeService(options: {
         } finally {
           if (locked) {
             try {
-              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [LOCK_NAME])
+              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`hypori_kb_${baseId}`])
               if (rows[0]?.acquired !== 1) {
                 console.error('Could not release knowledge lock.')
               }
@@ -398,7 +463,7 @@ export function createKnowledgeService(options: {
           if (!destroyed) connection.release()
         }
       } finally {
-        busy = false
+        busy.delete(baseId)
       }
     },
   }

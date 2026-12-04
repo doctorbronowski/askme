@@ -120,9 +120,11 @@ describe('semantic retrieval', () => {
 
 function fakeConnection(options: { documents?: number; chunks?: number; maxChunks?: number; bytes?: number; failFetch?: boolean } = {}) {
   const calls: string[] = []
+  const statements: string[] = []
   const row = (fields: object): RowDataPacket => ({ constructor: { name: 'RowDataPacket' }, ...fields })
   const connection = {
     async query<T extends RowDataPacket[]>(sql: string): Promise<[T, FieldPacket[]]> {
+      statements.push(sql)
       let rows: RowDataPacket[] = []
       if (sql.includes('COUNT(*) AS documentCount')) {
         calls.push('documents')
@@ -145,15 +147,18 @@ function fakeConnection(options: { documents?: number; chunks?: number; maxChunk
     release() { calls.push('release') },
     destroy() { calls.push('destroy') },
   }
-  return { connection, calls }
+  return { connection, calls, statements }
 }
 
 describe('retrieval database store', () => {
   it('loads all chunks from a bounded consistent snapshot', async () => {
-    const { connection, calls } = fakeConnection()
+    const { connection, calls, statements } = fakeConnection()
     const store = createMysqlRetrievalStore(() => ({ async getConnection() { return connection } }))
     const rows = await store.load()
     assert.equal(rows.length, 1)
+    const statsQuery = statements.find((sql) => sql.includes('MAX(OCTET_LENGTH'))
+    assert.ok(statsQuery?.includes('OCTET_LENGTH(c.content)'))
+    assert.ok(statsQuery?.includes('CAST(c.embedding AS CHAR)'))
     assert.deepEqual(calls, ['isolation', 'begin', 'documents', 'stats', 'per-document', 'fetch', 'commit', 'release'])
   })
 

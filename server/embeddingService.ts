@@ -1,3 +1,5 @@
+import { getConfig } from './config.ts'
+
 export const EMBEDDING_DIMENSIONS = 768
 export const OLLAMA_MODEL_NAME = 'nomic-embed-text'
 export const GEMINI_API_MODEL = 'gemini-embedding-001'
@@ -97,7 +99,7 @@ export async function getOllamaModelIdentity(
 ): Promise<string> {
   const baseUrl = (options.baseUrl ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
     .replace(/\/+$/, '')
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const timeoutMs = options.timeoutMs ?? getConfig().timeouts.embeddingProviderMs
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Embedding timeout must be a positive number.')
   }
@@ -142,7 +144,7 @@ export async function getOllamaEmbedding(
   if (!text.trim()) throw new Error('Embedding text must not be empty.')
   const baseUrl = (options.baseUrl ?? process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434')
     .replace(/\/+$/, '')
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const timeoutMs = options.timeoutMs ?? getConfig().timeouts.embeddingProviderMs
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Embedding timeout must be a positive number.')
   }
@@ -226,7 +228,7 @@ export async function getGeminiEmbedding(
   const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured.')
 
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const timeoutMs = options.timeoutMs ?? getConfig().timeouts.embeddingProviderMs
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Embedding timeout must be a positive number.')
   }
@@ -311,7 +313,7 @@ export async function getGeminiBatchEmbedding(
   const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY
   if (!apiKey) throw new Error('GEMINI_API_KEY is not configured.')
 
-  const timeoutMs = options.timeoutMs ?? 60_000
+  const timeoutMs = options.timeoutMs ?? getConfig().timeouts.embeddingProviderMs
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Embedding timeout must be a positive number.')
   }

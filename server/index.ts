@@ -1,19 +1,21 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createFAQApp } from './app.ts'
-import { timeoutSetting } from './knowledgeTimeouts.ts'
+import { getConfig } from './config.ts'
 import { OllamaProvider } from './ollamaProvider.ts'
 import { createProviders } from './providers.ts'
 
+// Parsing the configuration here makes an invalid environment stop the server at startup.
+const config = getConfig()
 const production = process.env.NODE_ENV === 'production'
 const port = Number(process.env.API_PORT ?? 3001)
 const basePath = (process.env.APP_BASE_PATH ?? (production ? '/askme' : '')).replace(/\/$/, '')
 const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '')
 const ollamaModel = process.env.OLLAMA_MODEL ?? 'llama3.2'
-const ollamaTimeoutMs = Number(process.env.OLLAMA_TIMEOUT_MS ?? 60_000)
+const ollamaTimeoutMs = config.timeouts.ollamaMs
 
-const knowledgeTimeoutMs = timeoutSetting(process.env.KNOWLEDGE_OLLAMA_TIMEOUT_MS, 60_000, 'KNOWLEDGE_OLLAMA_TIMEOUT_MS')
-const requestTimeoutMs = timeoutSetting(process.env.KNOWLEDGE_REQUEST_TIMEOUT_MS, 75_000, 'KNOWLEDGE_REQUEST_TIMEOUT_MS')
+const knowledgeTimeoutMs = config.timeouts.knowledgeOllamaMs
+const requestTimeoutMs = config.timeouts.knowledgeRequestMs
 const provider = new OllamaProvider(ollamaBaseUrl, ollamaModel, ollamaTimeoutMs, knowledgeTimeoutMs)
 // Ollama cannot run on the production host, so only hosted providers are offered there.
 const providers = createProviders(provider, ollamaModel, process.env).filter(
@@ -40,20 +42,20 @@ const app = createFAQApp({
   trustProxy: production,
   answerRateLimit: production
     ? {
-        windowMs: Number(process.env.ANSWER_RATE_WINDOW_MS ?? 60_000),
-        limit: Number(process.env.ANSWER_RATE_LIMIT ?? 10),
+        windowMs: config.answer.rateWindowMs,
+        limit: config.answer.rateLimit,
       }
     : undefined,
   knowledgeRequestTimeoutMs: requestTimeoutMs,
   knowledgeAuth: process.env.KNOWLEDGE_ADMIN_PASSWORD ? {
     password: process.env.KNOWLEDGE_ADMIN_PASSWORD,
     sessionSecret: process.env.KNOWLEDGE_ADMIN_SESSION_SECRET,
-    sessionHoursMs: Number(process.env.KNOWLEDGE_ADMIN_SESSION_HOURS ?? 8) * 60 * 60 * 1000,
+    sessionHoursMs: config.unlock.sessionHours * 60 * 60 * 1000,
   } : undefined,
   async checkHealth() {
     if (production) return providers.some((entry) => entry.provider !== null)
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 3_000)
+    const timeout = setTimeout(() => controller.abort(), config.timeouts.healthCheckMs)
 
     try {
       const response = await fetch(`${ollamaBaseUrl}/api/tags`, {

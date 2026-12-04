@@ -42,7 +42,7 @@ describe('knowledge API', () => {
     }))
 
     app.use('/api/knowledge', createKnowledgeRouter({
-      async ingest(input) {
+      async ingest(_baseId, input) {
         captured = input
         if (typeof input === 'object' && input !== null && 'bad' in input) {
           throw new KnowledgeError('Invalid article.')
@@ -51,18 +51,18 @@ describe('knowledge API', () => {
       },
       async preview() { return { title: 'Preview', content: 'Review me', sourceUrl: 'https://example.com/' } },
       management: {
-        async list(page) {
+        async list(_baseId, page) {
           if (page === 99) throw new Error('Database unavailable')
           return {
             documents: [{ id: 3, title: 'Example', sourceUrl: null, publishedAt: null, chunkCount: 2 }],
             page, pageSize: 10, total: 1,
           }
         },
-        async get(id) {
+        async get(_baseId, id) {
           if (id === 99) throw new KnowledgeError('Article too large.', 409)
           return id === 3 ? { id, title: 'Example', content: 'Article text', sourceUrl: null, publishedAt: null, chunkCount: 2 } : null
         },
-        async remove(id) {
+        async remove(_baseId, id) {
           if (id === 99) throw new Error('Database unavailable')
           removed = id
           return id === 3
