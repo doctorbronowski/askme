@@ -120,13 +120,13 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
         transaction = true
         const [rows] = await connection.query<CountRow[]>('SELECT COUNT(*) AS count FROM knowledge_documents')
         if (rows[0].count >= MAX_DOCUMENTS) {
-          throw new KnowledgeError(`The knowledge collection is limited to ${MAX_DOCUMENTS} articles.`, 409)
+          throw new KnowledgeError(`The RAG knowledge base is limited to ${MAX_DOCUMENTS} articles.`, 409)
         }
         const [models] = await connection.query<ModelRow[]>(
           'SELECT DISTINCT embedding_model, embedding_dimensions FROM knowledge_chunks LIMIT 2',
         )
         if (models.some((model) => model.embedding_model !== modelIdentity || model.embedding_dimensions !== EMBEDDING_DIMENSIONS)) {
-          throw new KnowledgeError('Stored embeddings use a different or unverified model version. Re-embed the collection before adding articles.', 409)
+          throw new KnowledgeError('Stored embeddings use a different or unverified model version. Re-embed the RAG knowledge base before adding articles.', 409)
         }
         const [result] = await connection.execute<ResultSetHeader>(
           'INSERT INTO knowledge_documents (title, content, source_url, published_at) VALUES (?, ?, ?, ?)',
@@ -306,7 +306,7 @@ export function createKnowledgeService(options: {
           >('SELECT id, content FROM knowledge_chunks ORDER BY document_id, chunk_index')
 
           if (chunks.length === 0) {
-            throw new KnowledgeError('The knowledge collection is empty.', 409)
+            throw new KnowledgeError('The RAG knowledge base is empty.', 409)
           }
 
           // Resolve target provider

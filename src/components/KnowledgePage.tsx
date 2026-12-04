@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { apiUrl, fetchCapabilities, type Capabilities } from '../api.ts'
 import { safeSourceUrl } from '../safeSourceUrl.ts'
 import SiteNav from './SiteNav.tsx'
@@ -68,6 +68,43 @@ function message(error: unknown): string {
   return error instanceof TypeError
     ? 'Could not reach the knowledge service. Check that the local app is running.'
     : error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+}
+
+function ArticleModal({ article, sourceHref, onClose }: {
+  article: DocumentDetail
+  sourceHref: string | null | undefined
+  onClose: () => void
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (dialog && !dialog.open) dialog.showModal()
+  }, [])
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: backdrop click is a pointer convenience; Escape and the Close button cover keyboard users.
+    <dialog
+      ref={dialogRef}
+      className="knowledge-modal"
+      aria-labelledby="article-modal-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dialogRef.current?.close()
+      }}
+    >
+      <div className="knowledge-modal-body">
+        <div className="knowledge-modal-header">
+          <h3 id="article-modal-title">{article.title}</h3>
+          <button type="button" className="knowledge-modal-close" onClick={() => dialogRef.current?.close()}>Close</button>
+        </div>
+        <p className="knowledge-modal-meta">{article.chunkCount} chunks{article.publishedAt ? ` · Published ${article.publishedAt}` : ''}</p>
+        {sourceHref && <p className="knowledge-modal-meta"><a href={sourceHref} target="_blank" rel="noopener noreferrer">Open source</a></p>}
+        {article.sourceUrl && !sourceHref && <p className="knowledge-modal-meta">Source URL is not a valid HTTP(S) link.</p>}
+        <div className="knowledge-article-text">{article.content}</div>
+      </div>
+    </dialog>
+  )
 }
 
 function KnowledgePage() {
@@ -168,7 +205,7 @@ function KnowledgePage() {
       })
       if (!isRecord(result) || !Number.isSafeInteger(result.id) || Number(result.id) <= 0 ||
         !Number.isSafeInteger(result.chunkCount) || Number(result.chunkCount) <= 0) {
-        throw new Error('The save response was invalid. Check the collection before retrying.')
+        throw new Error('The save response was invalid. Check the RAG knowledge base before retrying.')
       }
       setTitle('')
       setContent('')
@@ -178,7 +215,7 @@ function KnowledgePage() {
       setPage(1)
       setRevision((value) => value + 1)
     } catch (error) {
-      setFormError(`${message(error)} Check the collection before retrying.`)
+      setFormError(`${message(error)} Check the RAG knowledge base before retrying.`)
     } finally {
       setFormBusy(null)
     }
@@ -212,14 +249,14 @@ function KnowledgePage() {
       if (page > 1 && list?.documents.length === 1) setPage((value) => value - 1)
       else setRevision((value) => value + 1)
     } catch (error) {
-      setActionError(`${message(error)} Refresh the collection before retrying.`)
+      setActionError(`${message(error)} Refresh the RAG knowledge base before retrying.`)
     } finally {
       setActionBusy(false)
     }
   }
 
   async function reembedWithProvider(target: 'ollama' | 'gemini') {
-    if (actionBusy || !window.confirm(`Re-embed every chunk in the collection with ${target}? This replaces the stored embeddings.`)) return
+    if (actionBusy || !window.confirm(`Re-embed every chunk in the RAG knowledge base with ${target}? This replaces the stored embeddings.`)) return
     setActionBusy(true)
     setReembedding(true)
     setActionError('')
@@ -227,7 +264,7 @@ function KnowledgePage() {
     try {
       const result = await knowledgeRequest('/reembed', { method: 'POST', body: JSON.stringify({ target }) })
       if (!isRecord(result) || !Number.isSafeInteger(result.chunkCount) || typeof result.newModel !== 'string') {
-        throw new Error('The re-embed response was invalid. Check the collection before retrying.')
+        throw new Error('The re-embed response was invalid. Check the RAG knowledge base before retrying.')
       }
       setReembedNotice(`Re-embedded ${result.chunkCount} chunks with ${result.newModel}.`)
     } catch (error) {
@@ -261,7 +298,7 @@ function KnowledgePage() {
         setUnlockError(typeof result.error === 'string' ? result.error : 'Invalid password')
       }
     } catch (_error) {
-      setUnlockError('Could not unlock knowledge library. Check that the app is running.')
+      setUnlockError('Could not unlock the RAG knowledge base. Check that the app is running.')
     }
   }
 
@@ -271,8 +308,8 @@ function KnowledgePage() {
       <div className="knowledge-content">
         <div className="intro">
           <span className="eyebrow"><span className="eyebrow-dot" aria-hidden="true" />LOCAL KNOWLEDGE</span>
-          <h1>Knowledge <span>library.</span></h1>
-          <p>Add articles for Ask Me to consult. Your collection stays local.</p>
+          <h1>RAG knowledge <span>base.</span></h1>
+          <p>Add articles for Ask Me to consult. Your RAG knowledge base stays local.</p>
         </div>
         {capabilitiesLoading && (
           <section className="knowledge-panel">
@@ -283,14 +320,14 @@ function KnowledgePage() {
           <section className="knowledge-panel" style={{ borderColor: '#d32f2f', backgroundColor: '#ffebee' }}>
             <h2>RAG Not Available</h2>
             <p style={{ color: '#d32f2f' }}>
-              {capabilities.ragUnavailableReason || 'The knowledge library is not available'}
+              {capabilities.ragUnavailableReason || 'The RAG knowledge base is not available'}
             </p>
           </section>
         )}
         {!capabilitiesLoading && capabilities.ragAvailable && !isUnlocked && (
           <section className="knowledge-panel" aria-labelledby="unlock-title">
-            <h2 id="unlock-title">Unlock Knowledge Library</h2>
-            <p>Enter the admin password to manage your knowledge library.</p>
+            <h2 id="unlock-title">Unlock RAG Knowledge Base</h2>
+            <p>Enter the admin password to manage your RAG knowledge base.</p>
             {unlockError && <p className="knowledge-error" role="alert">{unlockError}</p>}
             <form onSubmit={handleUnlock}>
               <fieldset>
@@ -309,7 +346,7 @@ function KnowledgePage() {
         )}
         {!capabilitiesLoading && capabilities.ragAvailable && isUnlocked && (
           <section className="knowledge-panel" style={{ backgroundColor: '#e8f5e9' }}>
-            <p style={{ color: '#2e7d32' }}>✓ Knowledge library unlocked</p>
+            <p style={{ color: '#2e7d32' }}>✓ RAG knowledge base unlocked</p>
             <button type="button" className="knowledge-secondary" onClick={() => {
               void fetch(apiUrl('knowledge/auth/lock'), { method: 'POST' }).catch(() => undefined)
               setIsUnlocked(false)
@@ -360,7 +397,7 @@ function KnowledgePage() {
         )}
         {capabilities.ragAvailable && (
         <section className="knowledge-panel" aria-labelledby="collection-title">
-          <h2 id="collection-title">Your collection</h2>
+          <h2 id="collection-title">Your RAG knowledge base</h2>
           {listLoading && <p role="status">Loading articles...</p>}
           {listError && <p className="knowledge-error" role="alert">{listError}</p>}
           {actionError && <p className="knowledge-error" role="alert">{actionError}</p>}
@@ -377,7 +414,7 @@ function KnowledgePage() {
           )}
           {!listLoading && !listError && list && (
             <>
-              <p>{list.total} {list.total === 1 ? 'article' : 'articles'} in the collection.</p>
+              <p>{list.total} {list.total === 1 ? 'article' : 'articles'} in the RAG knowledge base.</p>
               {list.documents.length === 0 && <p>No articles on this page.</p>}
               <ul className="knowledge-list">
                 {list.documents.map((document) => (
@@ -399,19 +436,10 @@ function KnowledgePage() {
               </nav>
             </>
           )}
-          {selected && (
-            <article className="knowledge-detail">
-              <div className="knowledge-detail-heading">
-                <h3>{selected.title}</h3>
-                <button type="button" className="knowledge-secondary" onClick={() => setSelected(null)}>Close</button>
-              </div>
-              <p>{selected.chunkCount} chunks{selected.publishedAt ? ` · Published ${selected.publishedAt}` : ''}</p>
-              {selectedUrl && <p><a href={selectedUrl} target="_blank" rel="noopener noreferrer">Open source</a></p>}
-              {selected.sourceUrl && !selectedUrl && <p>Source URL is not a valid HTTP(S) link.</p>}
-              <div className="knowledge-article-text">{selected.content}</div>
-            </article>
-          )}
         </section>
+        )}
+        {selected && (
+          <ArticleModal article={selected} sourceHref={selectedUrl} onClose={() => setSelected(null)} />
         )}
       </div>
     </main>
