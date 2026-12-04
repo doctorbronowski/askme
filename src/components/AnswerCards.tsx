@@ -46,6 +46,11 @@ export function CompareCard({ id, label, side }: { id: string; label: string; si
         </div>
       </div>
       <p className="answer-copy">{failed ? side.error : side.answer}</p>
+      {!failed && side.incomplete && (
+        <p className="answer-notice" role="note">
+          Only part of the knowledge base could be searched before its time or size limit was reached, so relevant sources may be missing.
+        </p>
+      )}
       {!failed && <KnowledgeSources sources={side.sources} />}
     </section>
   )

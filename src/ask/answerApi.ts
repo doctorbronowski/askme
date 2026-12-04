@@ -6,6 +6,7 @@ export interface AnswerResponse {
   error?: unknown
   status?: unknown
   sources?: unknown
+  incomplete?: unknown
   code?: unknown
 }
 
@@ -38,7 +39,7 @@ export interface FAQMessage {
   content: string
 }
 
-export type CompareSide = { answer: string; sources?: KnowledgeSource[] } | { error: string }
+export type CompareSide = { answer: string; sources?: KnowledgeSource[]; incomplete?: boolean } | { error: string }
 
 export function errorMessage(error: unknown): string {
   return error instanceof TypeError
@@ -53,7 +54,7 @@ export async function requestAnswer(
   history: FAQMessage[],
   provider: ProviderId,
   useKnowledge: boolean,
-): Promise<{ answer: string; sources?: KnowledgeSource[] }> {
+): Promise<{ answer: string; sources?: KnowledgeSource[]; incomplete?: boolean }> {
   const response = await fetch(apiUrl('answer'), {
     method: 'POST',
     headers: {
@@ -93,6 +94,12 @@ export async function requestAnswer(
       throw new Error('The knowledge answer service returned an invalid response. Please try again.')
     }
     sources = result.sources
+    if (result.incomplete === true) {
+      if (result.status !== 'answered') {
+        throw new Error('The knowledge answer service returned an invalid response. Please try again.')
+      }
+      return { answer, sources, incomplete: true }
+    }
   }
   return { answer, sources }
 }

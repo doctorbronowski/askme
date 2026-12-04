@@ -291,7 +291,8 @@ describe('knowledge API', () => {
           slug: 'general',
           name: 'General',
           documentCount: 9,
-          limits: { maxDocuments: 20, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+          limits: { maxDocuments: 200, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+          urlImport: true,
         },
         {
           id: 2,
@@ -299,6 +300,7 @@ describe('knowledge API', () => {
           name: 'Legal',
           documentCount: 0,
           limits: { maxDocuments: 200, maxChunksPerDocument: 400, maxDocumentBytes: 1_000_000 },
+          urlImport: false,
         },
       ],
     })

@@ -396,7 +396,12 @@ export function createFAQApp({
             const askBase = await findAskMeBase(getConfig().askMeRagBaseSlug)
             askBaseId = askBase.id
           }
-          retrieved = await awaitWithAbort(retriever.retrieve(question.trim(), controller.signal, askBaseId), controller.signal)
+          const askSlug = getConfig().askMeRagBaseSlug
+          retrieved = await awaitWithAbort(retriever.retrieve(question.trim(), {
+            signal: controller.signal,
+            baseId: askBaseId,
+            limits: getConfig().kb.limitsFor(askSlug),
+          }), controller.signal)
         } catch (error) {
           if (controller.signal.aborted) {
             console.error('Knowledge request timed out during retrieval.')
@@ -415,7 +420,16 @@ export function createFAQApp({
           }
           return
         }
-        if (retrieved.status !== 'ok') {
+        if (retrieved.status === 'incomplete' && retrieved.matches.length === 0) {
+          // Scan budgets ran out and the policy does not allow answering from a partial search.
+          console.error(`Knowledge retrieval was incomplete (${retrieved.reason}): searched ${retrieved.scanned.chunks} of ${retrieved.scanned.total} chunks.`)
+          response.status(503).json({
+            error: 'The RAG knowledge base could not be searched completely within its time and size limits. Please try again later.',
+            code: 'retrieval_incomplete',
+          })
+          return
+        }
+        if (retrieved.status !== 'ok' && retrieved.status !== 'incomplete') {
           response.json({
             answer: retrieved.status === 'empty_collection'
               ? 'The RAG knowledge base is empty. Add an article before asking with the RAG knowledge base.'
@@ -445,7 +459,7 @@ export function createFAQApp({
           const answer = await awaitWithAbort(selected.provider.generateAnswer(question.trim(), history, {
             sources: sources.map(({ id, excerpt }) => ({ id, text: excerpt })),
           }, { signal: controller.signal }), controller.signal)
-          response.json({ answer, status: 'answered', sources })
+          response.json({ answer, status: 'answered', sources, ...(retrieved.status === 'incomplete' ? { incomplete: true } : {}) })
         } catch (error) {
           if (controller.signal.aborted || error instanceof OllamaKnowledgeTimeoutError) {
             console.error('Knowledge answer generation timed out.')

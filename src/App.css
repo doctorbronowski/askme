@@ -623,6 +623,16 @@
   white-space: pre-wrap;
 }
 
+.answer-notice {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid #b7791f;
+  background: #fff8e6;
+  color: #5c4a1c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .knowledge-sources {
   margin-top: 20px;
   padding-top: 14px;

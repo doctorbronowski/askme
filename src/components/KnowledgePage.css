@@ -56,6 +56,27 @@
   resize: vertical;
 }
 
+.knowledge-panel .knowledge-select {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid #cbd9bf;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.knowledge-panel .knowledge-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.knowledge-panel .knowledge-base-summary {
+  margin: 10px 0 0;
+}
+
 .knowledge-panel .knowledge-checkbox {
   display: flex;
   align-items: baseline;

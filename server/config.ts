@@ -16,10 +16,11 @@ export interface KnowledgeBaseLimits {
 
 type EmbeddingProviderName = 'ollama' | 'gemini'
 
-// Phase 1 keeps today's 20-document default for general because retrieval still loads every
-// vector into memory; the planned 200 default lands together with the scaled retrieval phase.
+// The general default is 200 documents: retrieval scans in bounded batches with scan byte/time budgets
+// (Phase 4), measured on MySQL 8.4 and MariaDB 10.11. The default scan byte budget is sized for a
+// full 200x80 general scan; set KB_GENERAL_MAX_DOCUMENTS=20 to return to the earlier cap.
 const BUILT_IN_LIMITS: Record<string, KnowledgeBaseLimits> = {
-  general: { maxDocuments: 20, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
+  general: { maxDocuments: 200, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 },
   legal: { maxDocuments: 200, maxChunksPerDocument: 400, maxDocumentBytes: 1_000_000 },
 }
 const FALLBACK_LIMITS: KnowledgeBaseLimits = BUILT_IN_LIMITS.general
@@ -48,6 +49,9 @@ export interface AppConfig {
     minSimilarity: number
     maxQuestionChars: number
     scanMaxBytes: number
+    scanBatchRows: number
+    scanTimeBudgetMs: number
+    incompletePolicy: 'fail' | 'partial'
   }
   answer: {
     jsonBodyLimit: string
@@ -226,7 +230,10 @@ export function loadConfig(env: Env = process.env): AppConfig {
       maxContextBytes: c.int('RAG_MAX_CONTEXT_BYTES', 16_000, { min: 1_000, max: 1_000_000 }),
       minSimilarity: c.number('RAG_MIN_SIMILARITY', 0.6, { min: 0, max: 1 }),
       maxQuestionChars: c.int('RAG_MAX_QUESTION_CHARS', 500, { min: 1, max: 10_000 }),
-      scanMaxBytes: c.int('RAG_SCAN_MAX_BYTES', 64_000_000, { min: 1_000_000, max: 2_000_000_000 }),
+      scanMaxBytes: c.int('RAG_SCAN_MAX_BYTES', 250_000_000, { min: 1_000_000, max: 2_000_000_000 }),
+      scanBatchRows: c.int('RAG_SCAN_BATCH_ROWS', 500, { min: 1, max: 5_000 }),
+      scanTimeBudgetMs: c.int('RAG_SCAN_TIME_BUDGET_MS', 20_000, { min: 100, max: 600_000 }),
+      incompletePolicy: c.optionalEnum('RAG_INCOMPLETE_POLICY', ['fail', 'partial']) ?? 'fail',
     },
     answer: {
       jsonBodyLimit: c.size('ANSWER_JSON_BODY_LIMIT', '256kb'),
@@ -264,6 +271,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
     knowledgeEmbeddingProvider: c.optionalEnum('KNOWLEDGE_EMBEDDING_PROVIDER', ['ollama', 'gemini']),
   }
 
+  if (config.rag.scanTimeBudgetMs * 2 > config.timeouts.knowledgeRequestMs) {
+    c.errors.push('RAG_SCAN_TIME_BUDGET_MS must be at most half of KNOWLEDGE_REQUEST_TIMEOUT_MS so embedding and answer generation still fit the request deadline.')
+  }
   if (c.errors.length) throw new Error(`Invalid configuration:\n- ${[...new Set(c.errors)].join('\n- ')}`)
   for (const value of Object.values(config)) {
     if (typeof value === 'object' && value !== null) Object.freeze(value)

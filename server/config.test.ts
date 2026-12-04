@@ -7,12 +7,13 @@ describe('configuration', () => {
 
   it('uses the built-in defaults when nothing is set', () => {
     const config = loadConfig({})
-    assert.deepEqual(config.kb.limitsFor('general'), { maxDocuments: 20, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 })
+    assert.deepEqual(config.kb.limitsFor('general'), { maxDocuments: 200, maxChunksPerDocument: 80, maxDocumentBytes: 100_000 })
     assert.deepEqual(config.kb.limitsFor('legal'), { maxDocuments: 200, maxChunksPerDocument: 400, maxDocumentBytes: 1_000_000 })
     assert.equal(config.rag.maxResults, 5)
     assert.equal(config.rag.maxContextBytes, 16_000)
     assert.equal(config.rag.minSimilarity, 0.6)
     assert.equal(config.rag.maxQuestionChars, 500)
+    assert.equal(config.rag.scanMaxBytes, 250_000_000)
     assert.equal(config.timeouts.knowledgeRequestMs, 75_000)
     assert.equal(config.kb.jsonBodyLimit, '768kb')
     assert.equal(config.kb.jsonBodyLimitBytes, 768 * 1_024)
@@ -46,9 +47,25 @@ describe('configuration', () => {
     assert.throws(() => loadConfig({ KNOWLEDGE_EMBEDDING_PROVIDER: 'invalid' }), /KNOWLEDGE_EMBEDDING_PROVIDER/)
   })
 
+  it('reads and validates the retrieval scan settings', () => {
+    const defaults = loadConfig({}).rag
+    assert.equal(defaults.scanBatchRows, 500)
+    assert.equal(defaults.scanTimeBudgetMs, 20_000)
+    assert.equal(defaults.incompletePolicy, 'fail')
+    const custom = loadConfig({ RAG_SCAN_BATCH_ROWS: '50', RAG_SCAN_TIME_BUDGET_MS: '5000', RAG_INCOMPLETE_POLICY: 'partial' }).rag
+    assert.equal(custom.scanBatchRows, 50)
+    assert.equal(custom.scanTimeBudgetMs, 5_000)
+    assert.equal(custom.incompletePolicy, 'partial')
+    assert.throws(() => loadConfig({ RAG_INCOMPLETE_POLICY: 'ignore' }), /RAG_INCOMPLETE_POLICY/)
+    assert.throws(() => loadConfig({ RAG_SCAN_BATCH_ROWS: '0' }), /RAG_SCAN_BATCH_ROWS/)
+    // The scan has to leave room for embedding and answer generation inside the request deadline.
+    assert.throws(() => loadConfig({ KNOWLEDGE_REQUEST_TIMEOUT_MS: '30000' }), /RAG_SCAN_TIME_BUDGET_MS/)
+    assert.equal(loadConfig({ KNOWLEDGE_REQUEST_TIMEOUT_MS: '30000', RAG_SCAN_TIME_BUDGET_MS: '15000' }).rag.scanTimeBudgetMs, 15_000)
+  })
+
   it('treats blank variables as unset', () => {
     const config = loadConfig({ KB_GENERAL_MAX_DOCUMENTS: '', RAG_MAX_RESULTS: '  ' })
-    assert.equal(config.kb.limitsFor('general').maxDocuments, 20)
+    assert.equal(config.kb.limitsFor('general').maxDocuments, 200)
     assert.equal(config.rag.maxResults, 5)
   })
 

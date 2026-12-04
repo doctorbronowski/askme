@@ -43,6 +43,9 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   const baseResolver = options.baseResolver ?? resolveBase
   let importing = false
 
+  // The only rule behind URL import: the server refuses it for every other base (see /bases/:slug/import-preview).
+  const urlImportEnabled = (slug: string) => slug === 'general'
+
   router.use(express.json({ limit: getConfig().kb.jsonBodyLimit }), jsonBodyError)
 
   function requireReadHeader(request: Request, response: Response): boolean {
@@ -113,7 +116,7 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
         }))
       }
       response.json({
-        bases: bases.map((base) => ({ ...base, limits: getConfig().kb.limitsFor(base.slug) })),
+        bases: bases.map((base) => ({ ...base, limits: getConfig().kb.limitsFor(base.slug), urlImport: urlImportEnabled(base.slug) })),
       })
     } catch {
       console.error('Knowledge base listing failed.')
@@ -223,7 +226,7 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   router.post('/bases/:slug/import-preview', async (_request, response) => {
     const base = await baseFromRequest(_request, response)
     if (!base) return
-    if (base.slug === 'general') {
+    if (urlImportEnabled(base.slug)) {
       await runPreview(_request, response)
     } else {
       response.status(403).json({ error: 'PDF and article imports are not enabled for this knowledge base.' })

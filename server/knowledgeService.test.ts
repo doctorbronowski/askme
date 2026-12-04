@@ -206,7 +206,7 @@ describe('knowledge MySQL store', () => {
   })
 
   it('rolls back failed inserts and rejects a full collection', async () => {
-    for (const options of [{ failChunk: true }, { count: 20 }, { differentModel: true }]) {
+    for (const options of [{ failChunk: true }, { count: 200 }, { differentModel: true }]) {
       const { connection, calls } = fakeConnection(options)
       const store = createMysqlKnowledgeStore(() => ({ async getConnection() { return connection } }))
       await assert.rejects(store.save(1, 'general', validateDocument(document), ['one'], [vector], modelIdentity))

@@ -19,6 +19,7 @@ describe('FAQ API', () => {
   const storedModelBaseSlugs: string[] = []
   const resolvedAskBaseSlugs: string[] = []
   const retrievedBaseIds: Array<number | undefined> = []
+  const retrievedLimits: Array<number | undefined> = []
   let providers: ProviderEntry[]
 
   const provider: FAQAnswerProvider = {
@@ -75,9 +76,10 @@ describe('FAQ API', () => {
       },
     ]
     const scopedRetriever = {
-      async retrieve(_question: string, _signal?: AbortSignal, baseId?: number) {
-        retrievedBaseIds.push(baseId)
-        return { status: 'no_relevant_sources' as const, matches: [] }
+      async retrieve(_question: string, options?: { baseId?: number; limits?: { maxDocuments: number } }) {
+        retrievedBaseIds.push(options?.baseId)
+        retrievedLimits.push(options?.limits?.maxDocuments)
+        return { status: 'no_relevant_sources' as const, matches: [], scanned: { chunks: 0, total: 0, bytes: 0 } }
       },
     }
     const app = createFAQApp({
@@ -262,6 +264,7 @@ describe('FAQ API', () => {
       assert.deepEqual(storedModelBaseSlugs, ['legal', 'legal'])
       assert.deepEqual(resolvedAskBaseSlugs, ['legal'])
       assert.deepEqual(retrievedBaseIds, [2])
+      assert.deepEqual(retrievedLimits, [200])
     } finally {
       setConfig(undefined)
     }
