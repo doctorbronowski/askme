@@ -1,4 +1,4 @@
-import { FAQ_SYSTEM_PROMPT, KNOWLEDGE_SYSTEM_PROMPT, type FAQAnswerProvider, type FAQMessage, type KnowledgeContext } from './faqProvider.ts'
+import { FAQ_SYSTEM_PROMPT, KNOWLEDGE_SYSTEM_PROMPT, type FAQAnswerOptions, type FAQAnswerProvider, type FAQMessage, type KnowledgeContext } from './faqProvider.ts'
 import { localOllamaUrl } from './ollamaUrl.ts'
 
 interface OllamaChatResponse {
@@ -31,7 +31,7 @@ export class OllamaProvider implements FAQAnswerProvider {
     this.knowledgeTimeoutMs = knowledgeTimeoutMs
   }
 
-  async generateAnswer(question: string, history: FAQMessage[] = [], knowledge?: KnowledgeContext, options?: { signal?: AbortSignal }): Promise<string> {
+  async generateAnswer(question: string, history: FAQMessage[] = [], knowledge?: KnowledgeContext, options?: FAQAnswerOptions): Promise<string> {
     const baseUrl = knowledge ? localOllamaUrl(this.baseUrl) : this.baseUrl
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), knowledge ? this.knowledgeTimeoutMs : this.timeoutMs)
@@ -48,7 +48,7 @@ export class OllamaProvider implements FAQAnswerProvider {
           messages: [
             {
               role: 'system',
-              content: knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT,
+              content: options?.systemPrompt ?? (knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT),
             },
             ...history.map((message) => ({
               role: message.role,

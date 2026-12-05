@@ -16,6 +16,7 @@ import { configuredEmbeddingProvider, resolveEmbeddingProvider } from './embeddi
 import { getKnowledgePool } from './database.ts'
 import { getConfig } from './config.ts'
 import { resolveBase } from './knowledgeBases.ts'
+import { createLegalRouter } from './legalRouter.ts'
 
 /**
  * Simple cookie parser middleware - parses Set-Cookie headers into req.cookies object
@@ -119,6 +120,7 @@ interface FAQAppOptions {
   knowledgeAuth?: KnowledgeAuthOptions
   getStoredEmbeddingModel?: (baseSlug: string) => Promise<string | null>
   resolveAskMeBase?: (baseSlug: string) => Promise<{ id: number }>
+  legalRouter?: ReturnType<typeof createLegalRouter>
 }
 
 function isFAQMessageArray(value: unknown): value is FAQMessage[] {
@@ -155,6 +157,7 @@ export function createFAQApp({
   knowledgeAuth = {},
   getStoredEmbeddingModel,
   resolveAskMeBase,
+  legalRouter,
 }: FAQAppOptions) {
   if (!Number.isSafeInteger(knowledgeRequestTimeoutMs) || knowledgeRequestTimeoutMs <= 0 || knowledgeRequestTimeoutMs > 2_147_483_647) {
     throw new Error('Knowledge request timeout must be a positive integer in milliseconds.')
@@ -182,6 +185,10 @@ export function createFAQApp({
   router.use('/api/knowledge/auth', createAuthRouter(authOptions))
   router.use('/api/knowledge', checkKnowledgeSession(knowledgeAuth))
   router.use('/api/knowledge', createKnowledgeRouter())
+  if (getConfig().legal.enabled) {
+    router.use('/api/legal', checkKnowledgeSession(knowledgeAuth))
+    router.use('/api/legal', legalRouter ?? createLegalRouter({ providers: registry }))
+  }
   router.use('/api/answer', express.json({ limit: getConfig().answer.jsonBodyLimit }), jsonBodyError)
   router.use(express.json({ limit: getConfig().answer.apiJsonBodyLimit }), jsonBodyError)
 

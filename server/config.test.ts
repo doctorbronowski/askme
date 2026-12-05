@@ -22,6 +22,16 @@ describe('configuration', () => {
     assert.equal(config.legalBaseSlug, 'legal')
     assert.equal(config.knowledgeEmbeddingProvider, undefined)
     assert.equal(config.db.poolSize, 5)
+    assert.equal(config.legalSeed.manifestPath, 'data/legal/manifest.json')
+    assert.equal(config.legalSeed.sectionBytes, 900_000)
+    assert.equal(config.legal.enabled, false)
+    assert.equal(config.legal.uploadMode, 'sample')
+    assert.equal(config.legal.sampleSha256, '3a9a6a147189352772af1e6df3e842b6392e4db700dfc351707e659aa9f71888')
+    assert.equal(config.legal.rateLimit, 6)
+    assert.equal(config.legal.analysisDeadlineMs, 120_000)
+    assert.equal(config.courtListener.requestsPerMinute, 4)
+    assert.equal(config.courtListener.requestsPerHour, 40)
+    assert.equal(config.courtListener.requestsPerDay, 100)
     assert.ok(Object.isFrozen(config))
     assert.ok(Object.isFrozen(config.kb))
     assert.ok(Object.isFrozen(config.kb.limitsFor('general')))
@@ -33,6 +43,16 @@ describe('configuration', () => {
       LEGAL_BASE_SLUG: 'supreme_court',
       KNOWLEDGE_EMBEDDING_PROVIDER: 'ollama',
       KB_REEMBED_MAX_CHUNKS: '1200',
+    })
+
+    it('validates legal seed section size against the legal base document limit', () => {
+      const config = loadConfig({ LEGAL_SEED_SECTION_BYTES: '500000' })
+      assert.equal(config.legalSeed.sectionBytes, 500_000)
+      assert.throws(() => loadConfig({ LEGAL_SEED_SECTION_BYTES: '1000001' }), /LEGAL_SEED_SECTION_BYTES/)
+      assert.throws(() => loadConfig({
+        KB_LEGAL_MAX_DOCUMENT_BYTES: '500000',
+        LEGAL_SEED_SECTION_BYTES: '600000',
+      }), /LEGAL_SEED_SECTION_BYTES/)
     })
     assert.equal(config.askMeRagBaseSlug, 'contracts')
     assert.equal(config.legalBaseSlug, 'supreme_court')
@@ -67,6 +87,28 @@ describe('configuration', () => {
     const config = loadConfig({ KB_GENERAL_MAX_DOCUMENTS: '', RAG_MAX_RESULTS: '  ' })
     assert.equal(config.kb.limitsFor('general').maxDocuments, 200)
     assert.equal(config.rag.maxResults, 5)
+  })
+
+  it('validates legal upload, analysis and CourtListener settings', () => {
+    const config = loadConfig({
+      LEGAL_ENABLED: 'true',
+      LEGAL_UPLOAD_MODE: 'authenticated',
+      LEGAL_RATE_LIMIT: '8',
+      COURTLISTENER_REQUESTS_PER_MINUTE: '5',
+      COURTLISTENER_REQUESTS_PER_HOUR: '50',
+      COURTLISTENER_REQUESTS_PER_DAY: '125',
+    })
+    assert.equal(config.legal.enabled, true)
+    assert.equal(config.legal.uploadMode, 'authenticated')
+    assert.equal(config.legal.rateLimit, 8)
+    assert.equal(config.courtListener.requestsPerDay, 125)
+    assert.throws(() => loadConfig({ LEGAL_ENABLED: 'yes' }), /LEGAL_ENABLED/)
+    assert.throws(() => loadConfig({ LEGAL_UPLOAD_MODE: 'public' }), /LEGAL_UPLOAD_MODE/)
+    assert.throws(() => loadConfig({ LEGAL_SAMPLE_SHA256: 'not-a-hash' }), /LEGAL_SAMPLE_SHA256/)
+    assert.throws(() => loadConfig({
+      COURTLISTENER_REQUESTS_PER_MINUTE: '8',
+      COURTLISTENER_REQUESTS_PER_HOUR: '5',
+    }), /request limits must be nondecreasing/)
   })
 
   it('resolves limits as KB_<SLUG>_* then KB_DEFAULT_* then the built-in value', () => {

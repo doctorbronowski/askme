@@ -84,6 +84,47 @@ export interface AppConfig {
     embeddingIdentityCheckMs: number
   }
   db: { poolSize: number }
+  legalSeed: {
+    manifestPath: string
+    sectionBytes: number
+  }
+  legal: {
+    enabled: boolean
+    uploadMode: 'sample' | 'authenticated'
+    sampleSha256: string
+    uploadMaxBytes: number
+    pdfMaxPages: number
+    pdfMaxTextChars: number
+    pdfParseTimeoutMs: number
+    maxOccurrences: number
+    claimContextChars: number
+    rateLimit: number
+    rateWindowMs: number
+    maxConcurrentAnalyses: number
+    analysisDeadlineMs: number
+    llmTimeoutMs: number
+    llmMaxRetries: number
+    llmBatchSize: number
+    maxEvidencePassages: number
+    maxContextBytes: number
+    minSimilarity: number
+    maxClaimQueryChars: number
+  }
+  courtListener: {
+    timeoutMs: number
+    maxCitationsPerRequest: number
+    maxCharsPerRequest: number
+    citationsPerMinute: number
+    requestsPerMinute: number
+    requestsPerHour: number
+    requestsPerDay: number
+    negativeCacheTtlMs: number
+    defaultRetryAfterMs: number
+    maxConcurrency: number
+    cacheTtlMs: number
+    cacheMaxEntries: number
+    maxResponseBytes: number
+  }
   askMeRagBaseSlug: string
   legalBaseSlug: string
   knowledgeEmbeddingProvider?: EmbeddingProviderName
@@ -133,6 +174,15 @@ class Collector {
       return fallback
     }
     return parsed
+  }
+
+  bool(name: string, fallback: boolean): boolean {
+    const value = this.raw(name)
+    if (value === undefined) return fallback
+    if (value === 'true') return true
+    if (value === 'false') return false
+    this.errors.push(`${name} must be "true" or "false".`)
+    return fallback
   }
 
   // Express body-size strings such as "768kb" or "2mb".
@@ -200,6 +250,15 @@ export function loadConfig(env: Env = process.env): AppConfig {
     }
   }
   const jsonBodyLimit = c.size('KB_JSON_BODY_LIMIT', '768kb')
+  const legalSeedManifestPath = c.raw('LEGAL_SEED_MANIFEST_PATH') ?? 'data/legal/manifest.json'
+  const legalBaseLimits = known.get(legalBaseSlug)
+  const legalSeedSectionBytes = c.int('LEGAL_SEED_SECTION_BYTES', Math.min(900_000, legalBaseLimits?.maxDocumentBytes ?? 900_000), {
+    min: 1_000,
+    max: CEILINGS.maxDocumentBytes,
+  })
+  const legalUploadMode = c.optionalEnum('LEGAL_UPLOAD_MODE', ['sample', 'authenticated']) ?? 'sample'
+  const legalSampleSha256 = c.raw('LEGAL_SAMPLE_SHA256') ??
+    '3a9a6a147189352772af1e6df3e842b6392e4db700dfc351707e659aa9f71888'
 
   const config: AppConfig = {
     kb: {
@@ -266,11 +325,61 @@ export function loadConfig(env: Env = process.env): AppConfig {
       embeddingIdentityCheckMs: ms('EMBEDDING_IDENTITY_CHECK_TIMEOUT_MS', 5_000, 120_000),
     },
     db: { poolSize: c.int('DB_POOL_SIZE', 5, { min: 1, max: 50 }) },
+    legalSeed: {
+      manifestPath: legalSeedManifestPath,
+      sectionBytes: legalSeedSectionBytes,
+    },
+    legal: {
+      enabled: c.bool('LEGAL_ENABLED', false),
+      uploadMode: legalUploadMode,
+      sampleSha256: legalSampleSha256,
+      uploadMaxBytes: c.int('LEGAL_UPLOAD_MAX_BYTES', 2_097_152, { min: 1_024, max: 20_000_000 }),
+      pdfMaxPages: c.int('LEGAL_PDF_MAX_PAGES', 10, { min: 1, max: 500 }),
+      pdfMaxTextChars: c.int('LEGAL_PDF_MAX_TEXT_CHARS', 40_000, { min: 100, max: 1_000_000 }),
+      pdfParseTimeoutMs: ms('LEGAL_PDF_PARSE_TIMEOUT_MS', 10_000, 120_000),
+      maxOccurrences: c.int('LEGAL_MAX_OCCURRENCES', 50, { min: 1, max: 500 }),
+      claimContextChars: c.int('LEGAL_CLAIM_CONTEXT_CHARS', 400, { min: 50, max: 4_000 }),
+      rateLimit: c.int('LEGAL_RATE_LIMIT', 6, { min: 1, max: 1_000 }),
+      rateWindowMs: ms('LEGAL_RATE_WINDOW_MS', 60_000, 86_400_000),
+      maxConcurrentAnalyses: c.int('LEGAL_MAX_CONCURRENT_ANALYSES', 1, { min: 1, max: 100 }),
+      analysisDeadlineMs: ms('LEGAL_ANALYSIS_DEADLINE_MS', 120_000, 600_000),
+      llmTimeoutMs: ms('LEGAL_LLM_TIMEOUT_MS', 60_000, 300_000),
+      llmMaxRetries: c.int('LEGAL_LLM_MAX_RETRIES', 1, { min: 0, max: 3 }),
+      llmBatchSize: c.int('LEGAL_LLM_BATCH_SIZE', 3, { min: 1, max: 10 }),
+      maxEvidencePassages: c.int('LEGAL_MAX_EVIDENCE_PASSAGES', 5, { min: 1, max: 20 }),
+      maxContextBytes: c.int('LEGAL_MAX_CONTEXT_BYTES', 16_000, { min: 1_000, max: 1_000_000 }),
+      minSimilarity: c.number('LEGAL_MIN_SIMILARITY', 0.6, { min: 0, max: 1 }),
+      maxClaimQueryChars: c.int('LEGAL_MAX_CLAIM_QUERY_CHARS', 500, { min: 1, max: 10_000 }),
+    },
+    courtListener: {
+      timeoutMs: ms('COURTLISTENER_TIMEOUT_MS', 15_000, 120_000),
+      maxCitationsPerRequest: c.int('COURTLISTENER_MAX_CITATIONS_PER_REQUEST', 250, { min: 1, max: 250 }),
+      maxCharsPerRequest: c.int('COURTLISTENER_MAX_CHARS_PER_REQUEST', 64_000, { min: 1_000, max: 1_000_000 }),
+      citationsPerMinute: c.int('COURTLISTENER_CITATIONS_PER_MINUTE', 60, { min: 1, max: 10_000 }),
+      requestsPerMinute: c.int('COURTLISTENER_REQUESTS_PER_MINUTE', 4, { min: 1, max: 10_000 }),
+      requestsPerHour: c.int('COURTLISTENER_REQUESTS_PER_HOUR', 40, { min: 1, max: 100_000 }),
+      requestsPerDay: c.int('COURTLISTENER_REQUESTS_PER_DAY', 100, { min: 1, max: 1_000_000 }),
+      negativeCacheTtlMs: ms('COURTLISTENER_NEGATIVE_CACHE_TTL_MS', 3_600_000, 604_800_000),
+      defaultRetryAfterMs: ms('COURTLISTENER_DEFAULT_RETRY_AFTER_MS', 60_000, 86_400_000),
+      maxConcurrency: c.int('COURTLISTENER_MAX_CONCURRENCY', 2, { min: 1, max: 100 }),
+      cacheTtlMs: ms('COURTLISTENER_CACHE_TTL_MS', 604_800_000, 2_592_000_000),
+      cacheMaxEntries: c.int('COURTLISTENER_CACHE_MAX_ENTRIES', 500, { min: 1, max: 100_000 }),
+      maxResponseBytes: c.int('COURTLISTENER_MAX_RESPONSE_BYTES', 5_000_000, { min: 1_000, max: 50_000_000 }),
+    },
     askMeRagBaseSlug,
     legalBaseSlug,
     knowledgeEmbeddingProvider: c.optionalEnum('KNOWLEDGE_EMBEDDING_PROVIDER', ['ollama', 'gemini']),
   }
 
+  if (!legalSeedManifestPath.trim()) c.errors.push('LEGAL_SEED_MANIFEST_PATH must not be empty.')
+  if (legalBaseLimits && legalSeedSectionBytes > legalBaseLimits.maxDocumentBytes) {
+    c.errors.push('LEGAL_SEED_SECTION_BYTES must not exceed the legal base max document size.')
+  }
+  if (!/^[a-f0-9]{64}$/i.test(legalSampleSha256)) c.errors.push('LEGAL_SAMPLE_SHA256 must be a 64-character hexadecimal digest.')
+  if (config.courtListener.requestsPerMinute > config.courtListener.requestsPerHour ||
+    config.courtListener.requestsPerHour > config.courtListener.requestsPerDay) {
+    c.errors.push('COURTLISTENER request limits must be nondecreasing from minute to hour to day.')
+  }
   if (config.rag.scanTimeBudgetMs * 2 > config.timeouts.knowledgeRequestMs) {
     c.errors.push('RAG_SCAN_TIME_BUDGET_MS must be at most half of KNOWLEDGE_REQUEST_TIMEOUT_MS so embedding and answer generation still fit the request deadline.')
   }

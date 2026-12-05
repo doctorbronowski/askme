@@ -14,7 +14,10 @@ export const MAX_CONTEXT_BYTES = BUILT_IN.rag.maxContextBytes
 export const MAX_RESULTS = BUILT_IN.rag.maxResults
 export const MIN_SIMILARITY = BUILT_IN.rag.minSimilarity
 
-function retrievalLimits(baseLimits?: KnowledgeBaseLimits) {
+function retrievalLimits(
+  baseLimits?: KnowledgeBaseLimits,
+  overrides: Partial<Pick<RetrieveOptions, 'maxResults' | 'maxContextBytes' | 'minSimilarity' | 'maxQuestionChars'>> = {},
+) {
   const { kb, rag } = getConfig()
   const base = baseLimits ?? kb.limitsFor('general')
   return {
@@ -27,10 +30,10 @@ function retrievalLimits(baseLimits?: KnowledgeBaseLimits) {
     incompletePolicy: rag.incompletePolicy,
     maxStoredChunkBytes: kb.maxChunkBytes,
     maxStoredEmbeddingBytes: kb.maxEmbeddingJsonBytes,
-    maxContextBytes: rag.maxContextBytes,
-    maxResults: rag.maxResults,
-    minSimilarity: rag.minSimilarity,
-    maxQuestionChars: rag.maxQuestionChars,
+    maxContextBytes: overrides.maxContextBytes ?? rag.maxContextBytes,
+    maxResults: overrides.maxResults ?? rag.maxResults,
+    minSimilarity: overrides.minSimilarity ?? rag.minSimilarity,
+    maxQuestionChars: overrides.maxQuestionChars ?? rag.maxQuestionChars,
   }
 }
 
@@ -125,6 +128,10 @@ export interface RetrieveOptions {
   documentIds?: number[]
   // Collection limits for the base being searched; defaults to the general base.
   limits?: KnowledgeBaseLimits
+  maxResults?: number
+  maxContextBytes?: number
+  minSimilarity?: number
+  maxQuestionChars?: number
 }
 
 export interface RetrievalResult {
@@ -311,8 +318,10 @@ function isValidVector(value: unknown): value is number[] {
     value.some((number: number) => number !== 0)
 }
 
-function fitMatches(ranked: RetrievedChunk[]): RetrievedChunk[] {
-  const { maxResults, maxContextBytes } = retrievalLimits()
+function fitMatches(
+  ranked: RetrievedChunk[],
+  { maxResults, maxContextBytes }: ReturnType<typeof retrievalLimits>,
+): RetrievedChunk[] {
   const matches: RetrievedChunk[] = []
   let used = 2
   for (const candidate of ranked.slice(0, maxResults)) {
@@ -374,7 +383,7 @@ export function createRetrievalService(options: {
   return {
     async retrieve(question: string, retrieveOptions: RetrieveOptions = {}): Promise<RetrievalResult> {
       const { signal, baseId, documentIds } = retrieveOptions
-      const limits = retrievalLimits(retrieveOptions.limits)
+      const limits = retrievalLimits(retrieveOptions.limits, retrieveOptions)
       if (typeof question !== 'string' || !question.trim() || question.trim().length > limits.maxQuestionChars) {
         throw new KnowledgeError(`Question is required and must be at most ${limits.maxQuestionChars} characters.`)
       }
@@ -474,7 +483,7 @@ export function createRetrievalService(options: {
       signal?.throwIfAborted()
 
       const scanned = { chunks: scannedChunks, total, bytes: scannedBytes }
-      const matches = fitMatches(top)
+      const matches = fitMatches(top, limits)
       if (top.length && !matches.length) throw new Error('The highest-ranked source exceeds the retrieval context budget.')
       if (reason) {
         // Never present a budget-limited scan as a complete search.

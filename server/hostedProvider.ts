@@ -1,6 +1,7 @@
 import {
   FAQ_SYSTEM_PROMPT,
   KNOWLEDGE_SYSTEM_PROMPT,
+  type FAQAnswerOptions,
   type FAQAnswerProvider,
   type FAQMessage,
   type KnowledgeContext,
@@ -33,7 +34,7 @@ export class HostedProvider implements FAQAnswerProvider {
     question: string,
     history: FAQMessage[] = [],
     knowledge?: KnowledgeContext,
-    options?: { signal?: AbortSignal },
+    options?: FAQAnswerOptions,
   ): Promise<string> {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
@@ -49,7 +50,7 @@ export class HostedProvider implements FAQAnswerProvider {
           model: this.model,
           stream: false,
           messages: [
-            { role: 'system', content: knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT },
+            { role: 'system', content: options?.systemPrompt ?? (knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT) },
             ...history,
             ...(knowledge
               ? [{

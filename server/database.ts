@@ -44,3 +44,10 @@ export function getKnowledgePool() {
   shared ??= createKnowledgePool()
   return shared
 }
+
+export async function closeKnowledgePool(): Promise<void> {
+  const pool = shared
+  if (!pool) return
+  shared = undefined
+  await pool.end()
+}
