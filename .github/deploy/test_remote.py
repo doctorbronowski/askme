@@ -45,6 +45,7 @@ class DeploymentTests(unittest.TestCase):
         self.new = "a" * 40
         self.entries = {name: ("new " + name).encode() for name in REMOTE.REQUIRED}
         self.entries["server/added.ts"] = b"new server file"
+        self.entries["server/legal/legalSchema.ts"] = b"new nested server file"
         self.entries["dist/assets/new.js"] = b"new asset"
         for name in REMOTE.REQUIRED:
             path = self.root / name
@@ -81,6 +82,10 @@ class DeploymentTests(unittest.TestCase):
              mock.patch.object(REMOTE, "verify_release") as verify:
             self.deploy()
         self.assertEqual((self.root / "app.js").read_bytes(), self.entries["app.js"])
+        self.assertEqual(
+            (self.root / "server/legal/legalSchema.ts").read_bytes(),
+            self.entries["server/legal/legalSchema.ts"],
+        )
         self.assertFalse((self.root / "server/deleted.ts").exists())
         self.assertEqual((self.root / "server/unmanaged.ts").read_text(), "do not remove")
         self.assertEqual((self.root / "dist/assets/old.js").read_text(), "old asset")
@@ -102,6 +107,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual((self.root / "app.js").read_bytes(), b"old app.js")
         self.assertEqual((self.root / "server/deleted.ts").read_text(), "old file")
         self.assertFalse((self.root / "server/added.ts").exists())
+        self.assertFalse((self.root / "server/legal/legalSchema.ts").exists())
         self.assertEqual((self.root / ".askme-release").read_text().strip(), self.old)
         self.assertEqual(json.loads((self.state / "manifest.json").read_text()), self.old_manifest)
         self.assertFalse((self.state / "in-progress.json").exists())
@@ -115,6 +121,22 @@ class DeploymentTests(unittest.TestCase):
                 self.deploy(payload)
         self.assertEqual((self.root / "app.js").read_bytes(), b"old app.js")
         self.assertFalse((self.state / "in-progress.json").exists())
+
+    def test_rejects_unsafe_nested_server_entries_before_live_files_change(self):
+        for name in (
+            "server/legal/../escape.ts",
+            "server/legal/.hidden.ts",
+            "server//legalSchema.ts",
+            "server/legal/legalSchema.test.ts",
+            "server/legal/config.json",
+        ):
+            with self.subTest(name=name):
+                payload = archive(dict(self.entries, **{name: b"bad"}))
+                with mock.patch.object(REMOTE, "verify_release"):
+                    with self.assertRaisesRegex(RuntimeError, "Unsafe or duplicate"):
+                        self.deploy(payload)
+                self.assertEqual((self.root / "app.js").read_bytes(), b"old app.js")
+                self.assertFalse((self.state / "in-progress.json").exists())
 
     def test_unverified_first_release_leaves_recovery_record_after_rollback(self):
         (self.root / ".askme-release").unlink()

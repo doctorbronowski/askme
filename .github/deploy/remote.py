@@ -56,7 +56,7 @@ def valid_name(name):
         return False
     if name in REQUIRED:
         return True
-    if len(parts) == 2 and parts[0] == "server":
+    if len(parts) >= 2 and parts[0] == "server":
         return name.endswith(".ts") and not name.endswith(".test.ts")
     return len(parts) >= 2 and parts[0] == "dist"
 
