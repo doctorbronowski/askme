@@ -1,6 +1,6 @@
 import { appPath } from '../api.ts'
 
-function SiteNav({ current }: { current: 'home' | 'ask' | 'askmerag' | 'trigger' | 'knowledge' }) {
+function SiteNav({ current }: { current: 'home' | 'ask' | 'askmerag' | 'trigger' | 'knowledge' | 'legal' }) {
   return (
     <header className="site-header">
       <nav className="site-nav" aria-label="Main navigation">
@@ -17,6 +17,7 @@ function SiteNav({ current }: { current: 'home' | 'ask' | 'askmerag' | 'trigger'
           <a href={appPath('trigger')} aria-current={current === 'trigger' ? 'page' : undefined}>Auto Input</a>
         )}
         <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Knowledge Base</a>
+        <a href={appPath('legal')} aria-current={current === 'legal' ? 'page' : undefined}>Legal Verifier</a>
       </nav>
     </header>
   )
