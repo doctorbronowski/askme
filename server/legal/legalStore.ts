@@ -46,6 +46,7 @@ interface IdRow extends RowDataPacket { id: number }
 interface CaseIdRow extends RowDataPacket { case_id: number }
 interface CitationRow extends RowDataPacket { case_id: number }
 interface DocumentRow extends RowDataPacket { id: number }
+interface OpinionTitleRow extends RowDataPacket { id: number; title: string }
 interface ChunkRow extends RowDataPacket { id: number; content: string }
 interface LinkRow extends RowDataPacket {
   case_id: number
@@ -76,6 +77,7 @@ export interface LegalStore {
   listCaseAliases(caseId: number): Promise<string[]>
   listDocumentsForCase(caseId: number): Promise<LegalDocumentLink[]>
   getCorpusCounts(baseId: number): Promise<{ documentCount: number; chunkCount: number; caseCount: number }>
+  listOpinions(baseId: number): Promise<Array<{ id: number; title: string }>>
   findLinkedDocument(
     caseId: number,
     opinionType: string,
@@ -241,6 +243,15 @@ export function createLegalStore(getPool: () => Pool = getKnowledgePool): LegalS
         opinionType: row.opinion_type,
         sourceLocator: row.source_locator,
       }))
+    },
+
+    async listOpinions(baseId) {
+      const [rows] = await getPool().execute<OpinionTitleRow[]>(
+        `SELECT id, title FROM knowledge_documents
+         WHERE knowledge_base_id = ? ORDER BY title, id`,
+        [baseId],
+      )
+      return rows.map(row => ({ id: Number(row.id), title: row.title }))
     },
 
     async getCorpusCounts(baseId) {

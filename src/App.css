@@ -426,6 +426,15 @@
 }
 
 @media (max-width: 900px) {
+  .site-nav {
+    overflow-x: auto;
+  }
+
+  .site-nav a {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .compare-grid {
     grid-template-columns: minmax(0, 1fr);
   }

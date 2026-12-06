@@ -270,6 +270,21 @@ describe('FAQ API', () => {
     }
   })
 
+  it('serves configured answer limits even when conversation history is disabled', async () => {
+    setConfig(loadConfig({
+      RAG_MAX_QUESTION_CHARS: '240',
+      ANSWER_MAX_HISTORY_MESSAGES: '0',
+      ANSWER_MAX_HISTORY_MESSAGE_CHARS: '800',
+    }))
+    try {
+      const response = await fetch(`${baseUrl}/api/capabilities`)
+      assert.equal(response.status, 200)
+      assert.deepEqual((await response.json()).answerLimits, {
+        maxQuestionChars: 240, maxHistoryMessages: 0, maxHistoryMessageChars: 800,
+      })
+    } finally { setConfig(undefined) }
+  })
+
   it('lists safe provider metadata and dispatches explicitly selected providers', async () => {
     const metadata = await fetch(`${baseUrl}/api/providers`)
     assert.deepEqual(await metadata.json(), {

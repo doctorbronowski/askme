@@ -117,6 +117,39 @@ describe('CourtListener citation lookup', () => {
     assert.equal((await lookup.lookup(['573 U.S. 373'])).get('573 U.S. 373')?.status, 'unavailable')
   })
 
+  it('normalizes live citation objects and caches only their citation strings', async () => {
+    setConfig(loadConfig({}))
+    const db = fakeStore()
+    let calls = 0
+    const lookup = createCourtListener({
+      token: 'test-token',
+      store: db.store,
+      async fetch() {
+        calls++
+        return Response.json([
+          ...apiResult(200, [{
+            ...cluster(1),
+            citations: [{
+              volume: '372',
+              reporter: 'U.S.',
+              page: '335',
+              type: 2,
+              date_created: '2026-12-05T00:00:00Z',
+            }, '83 S. Ct. 792'],
+          }]),
+          ...apiResult(404, [], '999 U.S. 123'),
+        ])
+      },
+    })
+    const results = await lookup.lookup(['372 U.S. 335', '999 U.S. 123'])
+    assert.equal(results.get('372 U.S. 335')?.status, 'match')
+    assert.deepEqual(results.get('372 U.S. 335')?.cases[0].citations, ['372 U.S. 335', '83 S. Ct. 792'])
+    assert.equal(results.get('999 U.S. 123')?.status, 'not_found')
+    assert.equal(JSON.stringify(db.cache.get('372 U.S. 335')).includes('date_created'), false)
+    assert.deepEqual(await lookup.lookup(['372 U.S. 335', '999 U.S. 123']), results)
+    assert.equal(calls, 1)
+  })
+
   it('reports an absent token and account quota exhaustion without making a request', async () => {
     setConfig(loadConfig({}))
     const db = fakeStore()
@@ -153,6 +186,12 @@ describe('CourtListener citation lookup', () => {
     assert.equal(limited?.retryAfterMs, 7_000)
 
     response = new Response('x'.repeat(1_001), { status: 200 })
+    assert.equal((await lookup.lookup(['384 U.S. 436'])).get('384 U.S. 436')?.reason, 'invalid_response')
+
+    response = Response.json(apiResult(200, [{
+      ...cluster(1),
+      citations: [{ volume: '372', page: '335' }],
+    }], '384 U.S. 436'))
     assert.equal((await lookup.lookup(['384 U.S. 436'])).get('384 U.S. 436')?.reason, 'invalid_response')
   })
 })

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { appPath, currentRoute } from './api.ts'
 import AskAwayPage from './components/AskAwayPage.tsx'
 import AskMeRagPage from './components/AskMeRagPage.tsx'
@@ -5,6 +6,8 @@ import KnowledgePage from './components/KnowledgePage.tsx'
 import SiteNav from './components/SiteNav.tsx'
 import TriggerPage from './components/TriggerPage.tsx'
 import './App.css'
+
+const LegalPage = lazy(() => import('./components/LegalPage.tsx'))
 
 function Dashboard() {
   return (
@@ -82,6 +85,15 @@ function Dashboard() {
             </span>
             <span className="project-arrow" aria-hidden="true">↗</span>
           </a>
+          <a className="project-card" href={appPath('legal')}>
+            <span className="project-icon" aria-hidden="true">§</span>
+            <span className="project-copy">
+              <span className="project-status"><span className="local-dot" aria-hidden="true" />LEGAL VERIFICATION</span>
+              <span className="project-title">Legal Citation Verifier</span>
+              <span className="project-description">Compare legal claims against model knowledge, local opinions, and CourtListener citation checks.</span>
+            </span>
+            <span className="project-arrow" aria-hidden="true">↗</span>
+          </a>
         </section>
 
       </section>
@@ -106,6 +118,10 @@ function App() {
 
   if (path === '/knowledge') {
     return <KnowledgePage />
+  }
+
+  if (path === '/legal') {
+    return <Suspense fallback={<p role="status">Loading legal verifier...</p>}><LegalPage /></Suspense>
   }
 
   return <Dashboard />

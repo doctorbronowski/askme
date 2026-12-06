@@ -1,10 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react'
-import { errorMessage, requestAnswer, type FAQMessage } from '../ask/answerApi.ts'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { fetchCapabilities, parseAnswerLimits, type AnswerLimits } from '../api.ts'
+import { conversationHistory, errorMessage, requestAnswer } from '../ask/answerApi.ts'
 import ProviderSelector, { type ProviderId } from './ProviderSelector.tsx'
 import SiteNav from './SiteNav.tsx'
-
-const MAX_QUESTION_LENGTH = 500
-const MAX_CONTEXT_MESSAGES = 10
 
 interface FAQTurn {
   id: string
@@ -19,25 +17,40 @@ function AskAwayApp() {
   const [error, setError] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [provider, setProvider] = useState<ProviderId>('ollama')
+  const [limits, setLimits] = useState<AnswerLimits | null>(null)
+  const [limitsError, setLimitsError] = useState('')
+  const [limitsRevision, setLimitsRevision] = useState(0)
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: limitsRevision explicitly retries the capability request.
+  useEffect(() => {
+    const controller = new AbortController()
+    setLimitsError('')
+    fetchCapabilities(controller.signal)
+      .then(caps => {
+        const next = parseAnswerLimits(caps.answerLimits)
+        if (!controller.signal.aborted) setLimits(next)
+      })
+      .catch(error => { if (!controller.signal.aborted) setLimitsError(errorMessage(error)) })
+    return () => controller.abort()
+  }, [limitsRevision])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const trimmedQuestion = question.trim()
 
-    if (!trimmedQuestion || isLoading) {
+    if (!trimmedQuestion || isLoading || !limits) {
       return
     }
 
+    if (trimmedQuestion.length > limits.maxQuestionChars) {
+      setError(`Question must be ${limits.maxQuestionChars} characters or fewer.`)
+      return
+    }
     setIsLoading(true)
     setError('')
 
     try {
-      const history: FAQMessage[] = conversation
-        .slice(-MAX_CONTEXT_MESSAGES / 2)
-        .flatMap((turn) => [
-          { role: 'user', content: turn.question },
-          { role: 'assistant', content: turn.answer },
-        ])
+      const history = conversationHistory(conversation, limits)
       const { answer } = await requestAnswer(trimmedQuestion, history, provider, false)
 
       const id = `turn-${nextTurnId.current++}`
@@ -87,22 +100,24 @@ function AskAwayApp() {
             placeholder={
               conversation.length > 0 ? 'Ask a follow-up...' : 'Ask us anything...'
             }
-            maxLength={MAX_QUESTION_LENGTH}
+            maxLength={limits?.maxQuestionChars}
             rows={4}
             required
             aria-describedby="question-hint question-count"
-            disabled={isLoading}
+            disabled={isLoading || !limits}
           />
           <div className="form-footer">
             <span id="question-hint">Be curious. Keep it kind.</span>
             <span id="question-count" aria-live="polite">
-              {question.length}/{MAX_QUESTION_LENGTH}
+              {limits ? `${question.length}/${limits.maxQuestionChars}` : 'Loading limits...'}
             </span>
           </div>
+          {limitsError && <p role="alert">{limitsError} <button type="button" onClick={() => setLimitsRevision(value => value + 1)}>Retry limits</button></p>}
+          {limits && <p className="question-note">Only complete recent exchanges within the server's {limits.maxHistoryMessages}-message and {limits.maxHistoryMessageChars}-character history limits are sent.</p>}
           <button
             className="ask-button"
             type="submit"
-            disabled={isLoading || !question.trim()}
+            disabled={isLoading || !limits || !question.trim()}
           >
             {isLoading ? (
               <>

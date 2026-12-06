@@ -105,6 +105,7 @@ export interface AppConfig {
     llmTimeoutMs: number
     llmMaxRetries: number
     llmBatchSize: number
+    llmOnlyBatchSize: number
     maxEvidencePassages: number
     maxContextBytes: number
     minSimilarity: number
@@ -345,7 +346,8 @@ export function loadConfig(env: Env = process.env): AppConfig {
       analysisDeadlineMs: ms('LEGAL_ANALYSIS_DEADLINE_MS', 120_000, 600_000),
       llmTimeoutMs: ms('LEGAL_LLM_TIMEOUT_MS', 60_000, 300_000),
       llmMaxRetries: c.int('LEGAL_LLM_MAX_RETRIES', 1, { min: 0, max: 3 }),
-      llmBatchSize: c.int('LEGAL_LLM_BATCH_SIZE', 3, { min: 1, max: 10 }),
+      llmBatchSize: c.int('LEGAL_LLM_BATCH_SIZE', 1, { min: 1, max: 10 }),
+      llmOnlyBatchSize: c.int('LEGAL_LLM_ONLY_BATCH_SIZE', 10, { min: 1, max: 10 }),
       maxEvidencePassages: c.int('LEGAL_MAX_EVIDENCE_PASSAGES', 5, { min: 1, max: 20 }),
       maxContextBytes: c.int('LEGAL_MAX_CONTEXT_BYTES', 16_000, { min: 1_000, max: 1_000_000 }),
       minSimilarity: c.number('LEGAL_MIN_SIMILARITY', 0.6, { min: 0, max: 1 }),

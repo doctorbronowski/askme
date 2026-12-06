@@ -22,7 +22,7 @@ export interface LegalOccurrenceRetrieval {
   caseRecord: LegalCaseRecord | null
   aliases: string[]
   passages: LegalPassage[]
-  status: RetrievalResult['status'] | 'case_not_found'
+  status: RetrievalResult['status'] | 'case_not_found' | 'not_selected'
   scanned: RetrievalResult['scanned']
 }
 
@@ -99,6 +99,7 @@ export function createLegalRetrieval(options: LegalRetrievalOptions = {}) {
     async retrieveOccurrence(
       occurrence: CitationOccurrence,
       signal?: AbortSignal,
+      opinionIds?: readonly number[],
     ): Promise<LegalOccurrenceRetrieval> {
       const legalBase = await baseResolver(getConfig().legalBaseSlug)
       const caseRecord = await store.findCaseByCitation(occurrence.normalizedCitation)
@@ -127,10 +128,21 @@ export function createLegalRetrieval(options: LegalRetrievalOptions = {}) {
         }
       }
 
+      const selectedLinks = opinionIds === undefined ? links : links.filter(link => opinionIds.includes(link.documentId))
+      if (selectedLinks.length === 0) {
+        return {
+          caseRecord,
+          aliases,
+          passages: [],
+          status: 'not_selected',
+          scanned: { chunks: 0, total: 0, bytes: 0 },
+        }
+      }
+
       const query = (occurrence.claimContext || occurrence.citation).slice(0, getConfig().legal.maxClaimQueryChars)
       const result = await retrieve(query, {
         baseId: legalBase.id,
-        documentIds,
+        documentIds: selectedLinks.map(link => link.documentId),
         limits: legalBase.limits,
         signal,
         maxResults: getConfig().legal.maxEvidencePassages,
@@ -141,7 +153,7 @@ export function createLegalRetrieval(options: LegalRetrievalOptions = {}) {
       return {
         caseRecord,
         aliases,
-        passages: fitPassages(result.matches, links, occurrence.id),
+        passages: fitPassages(result.matches, selectedLinks, occurrence.id),
         status: result.status,
         scanned: result.scanned,
       }
@@ -149,17 +161,42 @@ export function createLegalRetrieval(options: LegalRetrievalOptions = {}) {
   }
 }
 
-export function identitiesMatch(
+export interface IdentityMismatchReason {
+  code: 'case_name' | 'year' | 'court' | 'case_name_unavailable' | 'year_unavailable'
+  message: string
+}
+
+export function checkCitationIdentity(
   occurrence: CitationOccurrence,
-  record: LegalCaseRecord | null,
-  aliases: string[],
-): 'match' | 'mismatch' | 'unresolved' {
-  if (!record) return 'unresolved'
-  const names = [record.caseName, ...aliases].map(normalizeCaseName)
-  const nameMatches = occurrence.caseName === null ||
-    names.includes(normalizeCaseName(occurrence.caseName))
-  const yearMatches = occurrence.year === null ||
-    Number(record.decisionDate.slice(0, 4)) === occurrence.year
-  const courtMatches = normalizeCaseName(record.court) === normalizeCaseName('Supreme Court of the United States')
-  return nameMatches && yearMatches && courtMatches ? 'match' : 'mismatch'
+  record: { caseName: string | null; decisionDate: string | null; court?: string } | null,
+  aliases: readonly string[],
+  source: 'legal_database' | 'courtlistener',
+): { status: 'match' | 'mismatch' | 'unresolved'; reasons: IdentityMismatchReason[] } {
+  if (!record) return { status: 'unresolved', reasons: [] }
+  const reasons: IdentityMismatchReason[] = []
+  const sourceName = source === 'courtlistener' ? 'CourtListener' : 'the local database'
+  const names = (record.caseName === null ? aliases : [record.caseName, ...aliases]).map(normalizeCaseName)
+  if (occurrence.caseName !== null && !names.includes(normalizeCaseName(occurrence.caseName))) {
+    reasons.push({
+      code: record.caseName === null ? 'case_name_unavailable' : 'case_name',
+      message: record.caseName === null
+        ? `No case name was returned by ${sourceName} to compare with "${occurrence.caseName}".`
+        : `The brief names "${occurrence.caseName}", but ${sourceName} identifies "${record.caseName}" for this citation.`,
+    })
+  }
+  if (occurrence.year !== null && (record.decisionDate === null || Number(record.decisionDate.slice(0, 4)) !== occurrence.year)) {
+    reasons.push({
+      code: record.decisionDate === null ? 'year_unavailable' : 'year',
+      message: record.decisionDate === null
+        ? `No decision date was returned by ${sourceName} to verify the cited year ${occurrence.year}.`
+        : `The brief cites ${occurrence.year}, but ${sourceName} gives ${Number(record.decisionDate.slice(0, 4))} as the decision year.`,
+    })
+  }
+  if (record.court !== undefined && normalizeCaseName(record.court) !== normalizeCaseName('Supreme Court of the United States')) {
+    reasons.push({
+      code: 'court',
+      message: `The court recorded by ${sourceName} is "${record.court}", not the U.S. Supreme Court.`,
+    })
+  }
+  return { status: reasons.length ? 'mismatch' : 'match', reasons }
 }

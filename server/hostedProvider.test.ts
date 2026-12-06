@@ -21,6 +21,50 @@ const env = {
 }
 
 describe('hosted providers', () => {
+  it('requests JSON mode only for explicitly structured responses', async () => {
+    const originalFetch = globalThis.fetch
+    const formats: unknown[] = []
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { response_format?: unknown }
+      formats.push(body.response_format)
+      return Response.json({ choices: [{ message: { content: '{"assessments":[]}' } }] })
+    }
+    try {
+      const provider = new HostedProvider('https://example.test', 'test-key', 'model', 100)
+      await provider.generateAnswer('Return JSON.', [], undefined, { responseFormat: 'json' })
+      await provider.generateAnswer('Normal chat.')
+      assert.deepEqual(formats, [{ type: 'json_object' }, undefined])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('sends strict schemas and reports unsupported requests without falling back to JSON mode', async () => {
+    const originalFetch = globalThis.fetch
+    const formats: unknown[] = []
+    const format = {
+      name: 'test_response',
+      schema: { type: 'object', properties: { quote: { type: 'string' } }, required: ['quote'], additionalProperties: false },
+    }
+    globalThis.fetch = async (_input, init) => {
+      formats.push(JSON.parse(String(init?.body)).response_format)
+      return formats.length === 1
+        ? Response.json({ choices: [{ message: { content: '{"quote":"Exact text."}' } }] })
+        : new Response('sensitive provider details', { status: 400 })
+    }
+    try {
+      const provider = new HostedProvider('https://example.test', 'test-key', 'model', 100)
+      assert.equal(await provider.generateAnswer('Return a quotation.', [], undefined, { responseFormat: format }), '{"quote":"Exact text."}')
+      await assert.rejects(
+        provider.generateAnswer('Return a quotation.', [], undefined, { responseFormat: format }),
+        /configured model supports strict JSON schemas/,
+      )
+      assert.deepEqual(formats, Array(2).fill({ type: 'json_schema', json_schema: { ...format, strict: true } }))
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('sends knowledge sources separately with the knowledge prompt and honors an abort signal', async () => {
     const originalFetch = globalThis.fetch
     let body: { messages: Array<{ role: string; content: string }> } | undefined

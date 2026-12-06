@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { loadConfig, setConfig } from './config.ts'
 import type { CitationOccurrence } from './legal/citations.ts'
-import { createLegalRetrieval } from './legal/legalRetrieval.ts'
+import { checkCitationIdentity, createLegalRetrieval } from './legal/legalRetrieval.ts'
 import type { LegalCaseRecord, LegalDocumentLink, LegalStore } from './legal/legalStore.ts'
 import type { RetrieveOptions, RetrievalResult } from './retrievalService.ts'
 
@@ -47,6 +47,20 @@ function retrievalResult(matches: RetrievalResult['matches']): RetrievalResult {
 }
 
 describe('legal opinion retrieval', () => {
+  it('preserves alias matching and explains court mismatches and missing external identity fields', () => {
+    const alias = checkCitationIdentity({ ...occurrence, caseName: 'Miranda' }, miranda, ['Miranda'], 'legal_database')
+    assert.equal(alias.status, 'match')
+    assert.deepEqual(alias.reasons, [])
+    const court = checkCitationIdentity(occurrence, { ...miranda, court: 'Different court' }, [], 'legal_database')
+    assert.equal(court.status, 'mismatch')
+    assert.deepEqual(court.reasons.map(reason => reason.code), ['court'])
+    assert.match(court.reasons[0].message, /Different court/)
+    const missing = checkCitationIdentity(occurrence, { caseName: null, decisionDate: null }, [], 'courtlistener')
+    assert.equal(missing.status, 'mismatch')
+    assert.deepEqual(missing.reasons.map(reason => reason.code), ['case_name_unavailable', 'year_unavailable'])
+    assert.equal(checkCitationIdentity(occurrence, null, [], 'legal_database').status, 'unresolved')
+  })
+
   it('scopes shared retrieval to linked legal documents and preserves opinion metadata', async () => {
     setConfig(loadConfig({}))
     const links: LegalDocumentLink[] = [
@@ -128,5 +142,38 @@ describe('legal opinion retrieval', () => {
     })
     assert.equal((await noOpinion.retrieveOccurrence(occurrence)).status, 'empty_collection')
     assert.equal(retrievalCalls, 0)
+  })
+
+  it('filters linked documents and returned passages by selection without falling back to other opinions', async () => {
+    setConfig(loadConfig({}))
+    let calls = 0
+    const service = createLegalRetrieval({
+      store: fakeStore({
+        caseRecord: miranda,
+        links: [
+          { documentId: 31, opinionType: 'majority', sourceLocator: null },
+          { documentId: 32, opinionType: 'dissent', sourceLocator: null },
+        ],
+      }),
+      async baseResolver() {
+        return { id: 2, slug: 'legal', name: 'Legal', limits: loadConfig({}).kb.limitsFor('legal') }
+      },
+      async retrieve(_question, options) {
+        calls++
+        assert.deepEqual(options?.documentIds, [31])
+        return retrievalResult([31, 32].map(documentId => ({
+          documentId, chunkId: documentId, chunkIndex: 0, title: 'Opinion',
+          sourceUrl: null, publishedAt: null, content: `Passage from document ${documentId}.`,
+          score: 1, truncated: false,
+        })))
+      },
+    })
+    const selected = await service.retrieveOccurrence(occurrence, undefined, [31])
+    assert.deepEqual(selected.passages.map(passage => passage.documentId), [31])
+    const excluded = await service.retrieveOccurrence(occurrence, undefined, [99])
+    assert.equal(excluded.status, 'not_selected')
+    assert.equal(excluded.caseRecord?.caseName, miranda.caseName)
+    assert.deepEqual(excluded.passages, [])
+    assert.equal(calls, 1)
   })
 })

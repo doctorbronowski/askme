@@ -16,6 +16,8 @@ describe('legal PDF text extraction', () => {
     const citations = extractLegalCitations(pages, { maxOccurrences: 50, claimContextChars: 400 })
     assert.equal(citations.occurrences.length, 9)
     assert.equal(citations.occurrences.filter(({ normalizedCitation }) => normalizedCitation === '384 U.S. 436').length, 2)
+    assert.equal(citations.occurrences.find(({ normalizedCitation }) => normalizedCitation === '347 U.S. 483')?.caseName, 'Brown v. Board of Education')
+    assert.equal(citations.occurrences.find(({ normalizedCitation }) => normalizedCitation === '585 U.S. 296')?.caseName, 'Carpenter v. United States')
   })
 
   it('rejects invalid PDFs and reports page and text caps explicitly', async () => {

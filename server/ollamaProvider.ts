@@ -45,6 +45,9 @@ export class OllamaProvider implements FAQAnswerProvider {
         body: JSON.stringify({
           model: this.model,
           stream: false,
+          ...(options?.responseFormat ? {
+            format: options.responseFormat === 'json' ? 'json' : options.responseFormat.schema,
+          } : {}),
           messages: [
             {
               role: 'system',

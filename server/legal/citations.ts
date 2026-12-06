@@ -17,7 +17,9 @@ export interface CitationExtraction {
 
 const US_CITATION = /\b(\d{1,4})\s+U\.?\s*S\.?\s+(\d{1,5})\b/giu
 const OTHER_REPORTER = /\b\d{1,4}\s+(?:F\.\s?\d{1,2}d?|S\.\s?Ct\.|L\.\s?Ed\.(?:\s?2d)?)\s+\d{1,5}\b/giu
-const CASE_NAME = /[A-Z][\p{L}\p{N}.'&’()-]*(?:\s+[A-Z][\p{L}\p{N}.'&’()-]*){0,6}\s+v\.\s+[A-Z][\p{L}\p{N}.'&’()-]*(?:\s+[A-Z][\p{L}\p{N}.'&’()-]*){0,6}/gu
+const CASE_WORD = String.raw`(?:[A-Z][\p{L}\p{N}'&’()-]*|(?:[A-Z]\.){2,})`
+const CASE_PARTY = String.raw`${CASE_WORD}(?:\s+(?:${CASE_WORD}|of|the|and|for|in)){0,8}`
+const CASE_NAME = new RegExp(String.raw`${CASE_PARTY}\s+v\.\s+${CASE_PARTY}`, 'gu')
 
 export class CitationExtractionError extends Error {
   readonly status = 413
@@ -32,9 +34,11 @@ function normalize(volume: string, page: string): string {
   return `${Number(volume)} U.S. ${Number(page)}`
 }
 
-function findCaseName(textBefore: string): string | null {
+function findCaseName(textBefore: string, requireAdjacent: boolean): string | null {
   const candidates = [...textBefore.slice(-240).matchAll(CASE_NAME)]
-  const value = candidates.at(-1)?.[0]?.trim().replace(/\s+/g, ' ')
+  const candidate = candidates.at(-1)
+  if (requireAdjacent && candidate && !/^[\s,]*$/u.test(textBefore.slice(-240).slice(candidate.index + candidate[0].length))) return null
+  const value = candidate?.[0]?.trim().replace(/\s+/g, ' ')
   return value || null
 }
 
@@ -53,7 +57,7 @@ function contextWindow(text: string, start: number, end: number, maxChars: numbe
 
 export function extractLegalCitations(
   pages: Array<{ page: number; text: string }>,
-  options: { maxOccurrences: number; claimContextChars: number },
+  options: { maxOccurrences: number; claimContextChars: number; requireAdjacentCaseName?: boolean },
 ): CitationExtraction {
   const occurrences: CitationOccurrence[] = []
   const unsupportedCitations = new Set<string>()
@@ -73,7 +77,7 @@ export function extractLegalCitations(
         page,
         startIndex: match.index,
         endIndex: citationEnd,
-        caseName: findCaseName(text.slice(0, match.index)),
+        caseName: findCaseName(text.slice(0, match.index), options.requireAdjacentCaseName ?? false),
         year: getYear(text.slice(citationEnd)),
         claimContext: contextWindow(text, match.index, citationEnd, options.claimContextChars),
       })

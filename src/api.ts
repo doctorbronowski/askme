@@ -1,3 +1,6 @@
+import type { AnswerLimits } from './ask/answerModel.ts'
+export { parseAnswerLimits, type AnswerLimits } from './ask/answerModel.ts'
+
 // BASE_URL is "/" in dev and "/askme/" in production builds.
 export function apiUrl(path: string): string {
   return `${import.meta.env.BASE_URL}api/${path}`
@@ -18,10 +21,11 @@ export interface Capabilities {
   ragAvailable: boolean
   ragUnavailableReason: string | null
   embeddingProvider?: 'ollama' | 'gemini'
+  answerLimits?: AnswerLimits
 }
 
-export async function fetchCapabilities(): Promise<Capabilities> {
-  const response = await fetch(apiUrl('capabilities'))
+export async function fetchCapabilities(signal?: AbortSignal): Promise<Capabilities> {
+  const response = await fetch(apiUrl('capabilities'), { signal })
   if (!response.ok) {
     return {
       ragAvailable: false,
@@ -30,4 +34,5 @@ export async function fetchCapabilities(): Promise<Capabilities> {
   }
   return response.json()
 }
+
 

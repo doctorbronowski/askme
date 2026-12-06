@@ -1,5 +1,6 @@
 import { apiUrl } from '../api.ts'
-import type { ProviderId } from '../components/ProviderSelector.tsx'
+import type { FAQMessage, ProviderId } from './answerModel.ts'
+export { conversationHistory, errorMessage, type FAQMessage } from './answerModel.ts'
 
 export interface AnswerResponse {
   answer?: unknown
@@ -34,20 +35,7 @@ export function isKnowledgeSource(value: unknown): value is KnowledgeSource {
     typeof source.truncated === 'boolean'
 }
 
-export interface FAQMessage {
-  role: 'user' | 'assistant'
-  content: string
-}
-
 export type CompareSide = { answer: string; sources?: KnowledgeSource[]; incomplete?: boolean } | { error: string }
-
-export function errorMessage(error: unknown): string {
-  return error instanceof TypeError
-    ? 'Could not reach the answer service. Check that the local app is running and try again.'
-    : error instanceof Error
-      ? error.message
-      : 'Something went wrong. Please try again.'
-}
 
 export async function requestAnswer(
   question: string,

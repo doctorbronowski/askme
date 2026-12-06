@@ -10,13 +10,22 @@ const OpinionLinkSchema = z.union([
   }).strip(),
 ])
 
+const ClusterCitationSchema = z.union([
+  z.string().max(200),
+  z.object({
+    volume: z.string().trim().max(20),
+    reporter: z.string().trim().max(100),
+    page: z.string().trim().max(40),
+  }).strip().transform((citation) => `${citation.volume} ${citation.reporter} ${citation.page}`.trim()),
+])
+
 const ClusterSchema = z.object({
   id: z.number().int().positive(),
   case_name: z.string().max(500).optional(),
   case_name_full: z.string().max(2_000).optional(),
   date_filed: z.string().max(32).nullable().optional(),
   absolute_url: z.string().max(2048).optional(),
-  citations: z.array(z.string().max(200)).max(100).default([]),
+  citations: z.array(ClusterCitationSchema).max(100).default([]),
   sub_opinions: z.array(OpinionLinkSchema).max(100).default([]),
 }).strip()
 

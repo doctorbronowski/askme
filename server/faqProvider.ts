@@ -10,6 +10,7 @@ export interface KnowledgeContext {
 export interface FAQAnswerOptions {
   signal?: AbortSignal
   systemPrompt?: string
+  responseFormat?: 'json' | { name: string; schema: Record<string, unknown> }
 }
 
 export interface FAQAnswerProvider {

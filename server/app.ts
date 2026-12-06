@@ -239,6 +239,11 @@ export function createFAQApp({
         ragAvailable,
         ragUnavailableReason,
         embeddingProvider: configuredEmbeddingProvider(),
+        answerLimits: {
+          maxQuestionChars: getConfig().rag.maxQuestionChars,
+          maxHistoryMessages: getConfig().answer.maxHistoryMessages,
+          maxHistoryMessageChars: getConfig().answer.maxHistoryMessageChars,
+        },
       })
     } catch (error) {
       console.error('[/api/capabilities] Outer error:', error instanceof Error ? error.message : String(error))

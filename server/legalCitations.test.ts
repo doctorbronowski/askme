@@ -32,4 +32,16 @@ describe('legal citation extraction', () => {
       /more than 0 U\.S\. Reports citations/,
     )
   })
+
+  it('keeps lowercase name connectors and excludes the preceding sentence', () => {
+    const result = extractLegalCitations([{
+      page: 1,
+      text: 'Brown v. Board of Education, 347 U.S. 483 (1954). The Fourth Amendment. Carpenter v. United States, 585 U.S. 296 (2018). U.S. v. Nixon, 418 U.S. 683 (1974).',
+    }], { maxOccurrences: 5, claimContextChars: 400 })
+    assert.deepEqual(result.occurrences.map(({ caseName }) => caseName), [
+      'Brown v. Board of Education',
+      'Carpenter v. United States',
+      'U.S. v. Nixon',
+    ])
+  })
 })

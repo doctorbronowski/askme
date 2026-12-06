@@ -94,6 +94,7 @@ describe('configuration', () => {
       LEGAL_ENABLED: 'true',
       LEGAL_UPLOAD_MODE: 'authenticated',
       LEGAL_RATE_LIMIT: '8',
+      LEGAL_LLM_ONLY_BATCH_SIZE: '3',
       COURTLISTENER_REQUESTS_PER_MINUTE: '5',
       COURTLISTENER_REQUESTS_PER_HOUR: '50',
       COURTLISTENER_REQUESTS_PER_DAY: '125',
@@ -101,10 +102,13 @@ describe('configuration', () => {
     assert.equal(config.legal.enabled, true)
     assert.equal(config.legal.uploadMode, 'authenticated')
     assert.equal(config.legal.rateLimit, 8)
+    assert.equal(config.legal.llmOnlyBatchSize, 3)
     assert.equal(config.courtListener.requestsPerDay, 125)
     assert.throws(() => loadConfig({ LEGAL_ENABLED: 'yes' }), /LEGAL_ENABLED/)
     assert.throws(() => loadConfig({ LEGAL_UPLOAD_MODE: 'public' }), /LEGAL_UPLOAD_MODE/)
     assert.throws(() => loadConfig({ LEGAL_SAMPLE_SHA256: 'not-a-hash' }), /LEGAL_SAMPLE_SHA256/)
+    assert.throws(() => loadConfig({ LEGAL_LLM_ONLY_BATCH_SIZE: '0' }), /LEGAL_LLM_ONLY_BATCH_SIZE/)
+    assert.throws(() => loadConfig({ LEGAL_LLM_ONLY_BATCH_SIZE: '11' }), /LEGAL_LLM_ONLY_BATCH_SIZE/)
     assert.throws(() => loadConfig({
       COURTLISTENER_REQUESTS_PER_MINUTE: '8',
       COURTLISTENER_REQUESTS_PER_HOUR: '5',
