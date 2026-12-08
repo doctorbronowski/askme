@@ -151,6 +151,33 @@ describe('legal API routes', () => {
     })
   })
 
+  it('allows public citation verification without unlocking while keeping the legacy analysis API sample-only', async () => {
+    await withLegalServer({ LEGAL_UPLOAD_MODE: 'public', LEGAL_UPLOAD_MAX_BYTES: '1024' }, {}, async url => {
+      const headers = { 'x-hypori-request': '1' }
+      const capabilities = await fetch(`${url}/citation-capabilities`, { headers })
+      assert.equal((await capabilities.json() as { uploadMode: string }).uploadMode, 'public')
+      const custom = Buffer.from('%PDF- custom brief')
+      const verified = await fetch(`${url}/verify-citations`, {
+        method: 'POST', headers, body: form(custom, {}),
+      })
+      assert.equal(verified.status, 200)
+      const legacy = await fetch(`${url}/analyze`, {
+        method: 'POST', headers, body: form(custom),
+      })
+      assert.equal(legacy.status, 403)
+      const missingGuard = await fetch(`${url}/verify-citations`, { method: 'POST', body: form(custom, {}) })
+      assert.equal(missingGuard.status, 403)
+      const invalid = await fetch(`${url}/verify-citations`, {
+        method: 'POST', headers, body: form(Buffer.from('not a PDF'), {}),
+      })
+      assert.equal(invalid.status, 400)
+      const tooLarge = await fetch(`${url}/verify-citations`, {
+        method: 'POST', headers, body: form(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(1100)]), {}),
+      })
+      assert.equal(tooLarge.status, 413)
+    })
+  })
+
   it('includes the legal-base opinion catalog and selection limit in capabilities', async () => {
     await withLegalServer({}, { router: opinionOptions() }, async url => {
       const result = await fetch(`${url}/capabilities`, { headers: { 'x-hypori-request': '1' } })

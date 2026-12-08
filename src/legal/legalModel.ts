@@ -32,14 +32,14 @@ export type LegalCapabilities = z.infer<typeof CapabilitiesSchema>
 const NullableText = z.string().nullable()
 export const CitationCapabilitiesSchema = z.object({
   uploadBytes: CountSchema.min(1), maxPages: CountSchema.min(1), maxOccurrences: CountSchema.min(1),
-  uploadMode: z.enum(['sample', 'authenticated']),
+  uploadMode: z.enum(['sample', 'authenticated', 'public']),
 })
 export type CitationCapabilities = z.infer<typeof CitationCapabilitiesSchema>
 const CitationResponseSchema = z.object({
   occurrences: z.array(z.object({
     id: z.string().regex(/^p\d+-\d+$/), citation: z.string().min(1), page: CountSchema.min(1),
     caseName: NullableText, citedYear: z.number().int().nullable(),
-    status: z.enum(['match', 'case_mismatch', 'year_mismatch', 'court_mismatch', 'not_found', 'unverified']),
+    status: z.enum(['match', 'case_mismatch', 'year_mismatch', 'court_mismatch', 'not_found', 'unsupported', 'unverified']),
     reason: NullableText,
   })),
   unsupportedCitations: z.array(z.string()),

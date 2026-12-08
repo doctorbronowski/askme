@@ -90,7 +90,7 @@ export interface AppConfig {
   }
   legal: {
     enabled: boolean
-    uploadMode: 'sample' | 'authenticated'
+    uploadMode: 'sample' | 'authenticated' | 'public'
     sampleSha256: string
     uploadMaxBytes: number
     pdfMaxPages: number
@@ -257,9 +257,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
     min: 1_000,
     max: CEILINGS.maxDocumentBytes,
   })
-  const legalUploadMode = c.optionalEnum('LEGAL_UPLOAD_MODE', ['sample', 'authenticated']) ?? 'sample'
+  const legalUploadMode = c.optionalEnum('LEGAL_UPLOAD_MODE', ['sample', 'authenticated', 'public']) ?? 'sample'
   const legalSampleSha256 = c.raw('LEGAL_SAMPLE_SHA256') ??
-    '3a9a6a147189352772af1e6df3e842b6392e4db700dfc351707e659aa9f71888'
+    'ec4902c8067ea35a7fc5910fca30eee23fd6a1139772cddaa8d810b69cabea7f'
 
   const config: AppConfig = {
     kb: {

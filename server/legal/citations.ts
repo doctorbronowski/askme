@@ -15,7 +15,8 @@ export interface CitationExtraction {
   unsupportedCitations: string[]
 }
 
-const US_CITATION = /\b(\d{1,4})\s+U\.?\s*S\.?\s+(\d{1,5})\b/giu
+const US_CITATION = /\b(\d{1,4})\s+(U\.?\s*S\.?)\s+(\d{1,5})\b/giu
+const DEMO_CITATION = /\b(\d{1,4})\s+(U\.?\s*S\.?|Umbrella)\s+(\d{1,5})\b/giu
 const OTHER_REPORTER = /\b\d{1,4}\s+(?:F\.\s?\d{1,2}d?|S\.\s?Ct\.|L\.\s?Ed\.(?:\s?2d)?)\s+\d{1,5}\b/giu
 const CASE_WORD = String.raw`(?:[A-Z][\p{L}\p{N}'&’()-]*|(?:[A-Z]\.){2,})`
 const CASE_PARTY = String.raw`${CASE_WORD}(?:\s+(?:${CASE_WORD}|of|the|and|for|in)){0,8}`
@@ -30,8 +31,8 @@ export class CitationExtractionError extends Error {
   }
 }
 
-function normalize(volume: string, page: string): string {
-  return `${Number(volume)} U.S. ${Number(page)}`
+function normalize(volume: string, reporter: string, page: string): string {
+  return `${Number(volume)} ${reporter.toLowerCase() === 'umbrella' ? 'Umbrella' : 'U.S.'} ${Number(page)}`
 }
 
 function findCaseName(textBefore: string, requireAdjacent: boolean): string | null {
@@ -57,23 +58,24 @@ function contextWindow(text: string, start: number, end: number, maxChars: numbe
 
 export function extractLegalCitations(
   pages: Array<{ page: number; text: string }>,
-  options: { maxOccurrences: number; claimContextChars: number; requireAdjacentCaseName?: boolean },
+  options: { maxOccurrences: number; claimContextChars: number; requireAdjacentCaseName?: boolean; includeUmbrella?: boolean },
 ): CitationExtraction {
   const occurrences: CitationOccurrence[] = []
   const unsupportedCitations = new Set<string>()
 
   for (const { page, text } of pages) {
-    US_CITATION.lastIndex = 0
+    const citationPattern = options.includeUmbrella ? DEMO_CITATION : US_CITATION
+    citationPattern.lastIndex = 0
     let pageOccurrence = 0
     while (true) {
-      const match = US_CITATION.exec(text)
+      const match = citationPattern.exec(text)
       if (!match) break
       pageOccurrence++
       const citationEnd = match.index + match[0].length
       occurrences.push({
         id: `p${page}-${pageOccurrence}`,
         citation: match[0],
-        normalizedCitation: normalize(match[1], match[2]),
+        normalizedCitation: normalize(match[1], match[2], match[3]),
         page,
         startIndex: match.index,
         endIndex: citationEnd,
@@ -82,7 +84,8 @@ export function extractLegalCitations(
         claimContext: contextWindow(text, match.index, citationEnd, options.claimContextChars),
       })
       if (occurrences.length > options.maxOccurrences) {
-        throw new CitationExtractionError(`The brief contains more than ${options.maxOccurrences} U.S. Reports citations.`)
+        const label = options.includeUmbrella ? 'supported citation occurrences' : 'U.S. Reports citations'
+        throw new CitationExtractionError(`The brief contains more than ${options.maxOccurrences} ${label}.`)
       }
     }
 

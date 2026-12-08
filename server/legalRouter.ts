@@ -63,7 +63,8 @@ function sendMulterError(error: unknown, response: Response): void {
   response.status(400).json({ error: 'Could not read the PDF upload.' })
 }
 
-function authorizeBrief(request: Request, response: Response, config: ReturnType<typeof getConfig>, file: NonNullable<Request['file']>): boolean {
+function authorizeBrief(request: Request, response: Response, config: ReturnType<typeof getConfig>, file: NonNullable<Request['file']>, allowPublic = false): boolean {
+  if (allowPublic && config.legal.uploadMode === 'public') return true
   if (config.legal.uploadMode === 'authenticated') {
     if (!request.knowledgeUnlocked) {
       response.status(401).json({ error: 'Unlock knowledge editing before uploading a legal brief.' })
@@ -86,7 +87,7 @@ function validateBrief(request: Request, response: Response, config: ReturnType<
     response.status(400).json({ error: 'Upload must be a valid PDF file.' })
     return false
   }
-  return authorizeBrief(request, response, config, file)
+  return authorizeBrief(request, response, config, file, true)
 }
 
 export function createLegalRouter(options: LegalRouterOptions) {
@@ -184,7 +185,7 @@ export function createLegalRouter(options: LegalRouterOptions) {
           uploadBytes: config.legal.uploadMaxBytes,
           maxPages: config.legal.pdfMaxPages,
           maxOccurrences: config.legal.maxOccurrences,
-          uploadMode: config.legal.uploadMode,
+          uploadMode: config.legal.uploadMode === 'public' ? 'sample' : config.legal.uploadMode,
           maxSelectedOpinions: MAX_SELECTED_OPINIONS,
         },
         courtListener: courtListenerStatus,

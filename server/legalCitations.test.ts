@@ -33,6 +33,19 @@ describe('legal citation extraction', () => {
     )
   })
 
+  it('extracts Umbrella citations only when enabled, in document order', () => {
+    const pages = [{ page: 1, text: 'Example v. Example, 033 umbrella 0422 (2020). Miranda v. Arizona, 384 U.S. 436 (1966). 12 F.3d 34.' }]
+    const options = { maxOccurrences: 2, claimContextChars: 200, requireAdjacentCaseName: true }
+    assert.deepEqual(extractLegalCitations(pages, options).occurrences.map(item => item.normalizedCitation), ['384 U.S. 436'])
+    const result = extractLegalCitations(pages, { ...options, includeUmbrella: true })
+    assert.deepEqual(result.occurrences.map(({ id, normalizedCitation, caseName, year }) => ({ id, normalizedCitation, caseName, year })), [
+      { id: 'p1-1', normalizedCitation: '33 Umbrella 422', caseName: 'Example v. Example', year: 2020 },
+      { id: 'p1-2', normalizedCitation: '384 U.S. 436', caseName: 'Miranda v. Arizona', year: 1966 },
+    ])
+    assert.deepEqual(result.unsupportedCitations, ['12 F.3d 34'])
+    assert.throws(() => extractLegalCitations(pages, { ...options, includeUmbrella: true, maxOccurrences: 1 }), /more than 1 supported citation occurrences/)
+  })
+
   it('keeps lowercase name connectors and excludes the preceding sentence', () => {
     const result = extractLegalCitations([{
       page: 1,

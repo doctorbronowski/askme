@@ -71,6 +71,15 @@ function Dashboard() {
             </span>
           </a>
           )}
+          <a className="project-card" href={appPath('legal')}>
+            <span className="project-icon" aria-hidden="true">§</span>
+            <span className="project-copy">
+              <span className="project-status"><span className="local-dot" aria-hidden="true" />LEGAL VERIFICATION</span>
+              <span className="project-title">Legal Citation Verifier</span>
+              <span className="project-description">Compare legal claims against model knowledge, local opinions, and CourtListener citation checks.</span>
+            </span>
+            <span className="project-arrow" aria-hidden="true">↗</span>
+          </a>
           <a className="project-card" href={appPath('knowledge')}>
             <span className="project-icon" aria-hidden="true">+</span>
             <span className="project-copy">
@@ -82,15 +91,6 @@ function Dashboard() {
               <span className="project-description">
                 Add and manage the articles Ask Me can use for grounded answers.
               </span>
-            </span>
-            <span className="project-arrow" aria-hidden="true">↗</span>
-          </a>
-          <a className="project-card" href={appPath('legal')}>
-            <span className="project-icon" aria-hidden="true">§</span>
-            <span className="project-copy">
-              <span className="project-status"><span className="local-dot" aria-hidden="true" />LEGAL VERIFICATION</span>
-              <span className="project-title">Legal Citation Verifier</span>
-              <span className="project-description">Compare legal claims against model knowledge, local opinions, and CourtListener citation checks.</span>
             </span>
             <span className="project-arrow" aria-hidden="true">↗</span>
           </a>

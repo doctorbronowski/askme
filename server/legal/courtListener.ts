@@ -94,8 +94,8 @@ interface CourtListenerOptions {
 }
 
 function canonicalCitation(value: string): string | null {
-  const match = /^(\d{1,4})\s+U\.?\s*S\.?\s+(\d{1,5})$/iu.exec(value.trim())
-  return match ? `${Number(match[1])} U.S. ${Number(match[2])}` : null
+  const match = /^(\d{1,4})\s+(U\.?\s*S\.?|Umbrella)\s+(\d{1,5})$/iu.exec(value.trim())
+  return match ? `${Number(match[1])} ${match[2].toLowerCase() === 'umbrella' ? 'Umbrella' : 'U.S.'} ${Number(match[3])}` : null
 }
 
 function collapseClusters(clusters: Array<z.infer<typeof ClusterSchema>>): CourtListenerCase[] {
@@ -199,7 +199,7 @@ export function createCourtListener(options: CourtListenerOptions = {}) {
     }
   }
 
-  async function lookup(citations: string[], signal?: AbortSignal): Promise<Map<string, CourtListenerResult>> {
+  async function lookupBatch(citations: string[], signal?: AbortSignal, umbrella = false): Promise<Map<string, CourtListenerResult>> {
     const canonical = [...new Set(citations.map(canonicalCitation).filter((value): value is string => value !== null))]
     const results = new Map<string, CourtListenerResult>()
     for (const citation of citations) {
@@ -252,7 +252,9 @@ export function createCourtListener(options: CourtListenerOptions = {}) {
       }
       quotaReserved = true
       citationRequests.push({ time: currentTime, count: misses.length })
-      const body = new URLSearchParams({ text }).toString()
+      const body = umbrella
+        ? new URLSearchParams({ volume: misses[0].split(' ')[0], reporter: 'Umbrella', page: misses[0].split(' ')[2] }).toString()
+        : new URLSearchParams({ text }).toString()
       const signalWithTimeout = AbortSignal.timeout(config.timeoutMs)
       const requestSignal = signal ? AbortSignal.any([signal, signalWithTimeout]) : signalWithTimeout
       const response = await fetcher('https://www.courtlistener.com/api/rest/v4/citation-lookup/', {
@@ -341,6 +343,20 @@ export function createCourtListener(options: CourtListenerOptions = {}) {
     } finally {
       activeRequests--
     }
+  }
+
+  async function lookup(citations: string[], signal?: AbortSignal): Promise<Map<string, CourtListenerResult>> {
+    const canonical = [...new Set(citations.map(canonicalCitation).filter((value): value is string => value !== null))]
+    const results = new Map<string, CourtListenerResult>()
+    const usCitations = canonical.filter(citation => !citation.includes(' Umbrella '))
+    if (usCitations.length) {
+      for (const [citation, result] of await lookupBatch(usCitations, signal)) results.set(citation, result)
+    }
+    for (const citation of canonical.filter(value => value.includes(' Umbrella '))) {
+      signal?.throwIfAborted()
+      for (const [key, result] of await lookupBatch([citation], signal, true)) results.set(key, result)
+    }
+    return results
   }
 
   return { lookup, getCapabilities }

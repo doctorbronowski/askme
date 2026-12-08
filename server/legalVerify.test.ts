@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { afterEach, describe, it } from 'node:test'
 import { loadConfig, setConfig } from './config.ts'
-import type { CourtListenerResult } from './legal/courtListener.ts'
+import { createCourtListener, type CourtListenerResult } from './legal/courtListener.ts'
 import type { LegalCaseRecord } from './legal/legalStore.ts'
 import { extractPdfText } from './legal/pdfText.ts'
 import { verifyCitations } from './legal/verifyCitations.ts'
+import { parseCitationResponse } from '../src/legal/legalModel.ts'
 
 afterEach(() => setConfig(undefined))
 
@@ -32,14 +33,95 @@ describe('citation-only verification', () => {
       async lookupCitations(citations) {
         return new Map(citations.map(citation => [citation, citation === '384 U.S. 436'
           ? { citation, status: 'match', cases: [remote] }
+          : citation === '33 Umbrella 422'
+          ? { citation, status: 'unsupported', cases: [] }
           : { citation, status: 'not_found', cases: [] }]))
       },
     })
     const mirandaResult = result.occurrences.find(item => item.caseName === 'Miranda v. Arizona')
     const gideonResult = result.occurrences.find(item => item.caseName === 'Gideon v. Wainwright')
+    const umbrellaResult = result.occurrences.find(item => item.citation === '33 Umbrella 422')
     assert.equal(result.occurrences.length, 9)
     assert.equal(mirandaResult?.status, 'year_mismatch')
     assert.equal(gideonResult?.status, 'case_mismatch')
+    assert.equal(umbrellaResult?.caseName, 'Example v. Example')
+    assert.equal(umbrellaResult?.citedYear, 2020)
+    assert.equal(umbrellaResult?.status, 'unsupported')
+    assert.match(umbrellaResult?.reason ?? '', /reporter or format/)
+  })
+
+  it('does not verify an Umbrella case if CourtListener unexpectedly returns a match', async () => {
+    setConfig(loadConfig({}))
+    const result = await verifyCitations([{ page: 1, text: 'Example v. Example, 33 Umbrella 422 (2020).' }], {
+      store: {
+        async findCaseByCitation() { throw new Error('Umbrella citations must not be checked against the U.S. case database.') },
+        async listCaseAliases() { throw new Error('No aliases should be requested.') },
+      },
+      async lookupCitations() {
+        return new Map([['33 Umbrella 422', { citation: '33 Umbrella 422', status: 'match', cases: [remote] }]])
+      },
+    })
+    assert.equal(result.occurrences[0].status, 'unverified')
+    assert.match(result.occurrences[0].reason ?? '', /not supported for case verification/)
+  })
+
+  it('sends the sample Umbrella citation and exposes the actual per-citation 400', async () => {
+    setConfig(loadConfig({}))
+    const pdf = await readFile(new URL('../public/sample_court_brief.pdf', import.meta.url))
+    const pages = await extractPdfText(pdf)
+    const submitted: string[] = []
+    const courtListener = createCourtListener({
+      token: 'test-token',
+      store: {
+        async getCached() { return new Map() },
+        async setCached() {},
+        async reserveRequest() {
+          return { allowed: true, usage: { minuteCount: 1, hourCount: 1, dayCount: 1, totalCount: 1 } }
+        },
+        async getUsage() { return { minuteCount: 0, hourCount: 0, dayCount: 0, totalCount: 0 } },
+      },
+      async fetch(_input, init) {
+        const body = new URLSearchParams(String(init?.body))
+        submitted.push(body.toString())
+        if (body.has('text')) {
+          return Response.json((body.get('text') ?? '').split('\n').map(citation => ({
+            citation, normalized_citations: [citation], status: 404, clusters: [],
+          })))
+        }
+        assert.deepEqual([...body.entries()], [['volume', '33'], ['reporter', 'Umbrella'], ['page', '422']])
+        return Response.json([{
+          citation: '33 Umbrella 422', normalized_citations: [], status: 400, error_message: 'Unknown reporter.',
+        }])
+      },
+    })
+    const result = parseCitationResponse(await verifyCitations(pages, {
+      store: { async findCaseByCitation() { return null }, async listCaseAliases() { return [] } },
+      lookupCitations: courtListener.lookup,
+    }))
+    assert.equal(submitted.length, 2)
+    assert.equal(result.occurrences.find(item => item.citation === '33 Umbrella 422')?.status, 'unsupported')
+    assert.equal(result.occurrences.find(item => item.citation === '573 U.S. 373')?.status, 'not_found')
+  })
+
+  it('explains unavailable lookup outcomes without claiming CourtListener is down', async () => {
+    setConfig(loadConfig({}))
+    const reasons = [
+      ['not_configured', /not configured/],
+      ['quota', /rate limit/],
+      ['rate_limited', /rate limit/],
+      ['invalid_response', /unexpected response/],
+      ['upstream', /could not be completed/],
+    ] as const
+    for (const [reason, expected] of reasons) {
+      const result = await verifyCitations([{ page: 1, text: 'Example v. Example, 33 Umbrella 422 (2020).' }], {
+        store: { async findCaseByCitation() { return null }, async listCaseAliases() { return [] } },
+        async lookupCitations() {
+          return new Map([['33 Umbrella 422', { citation: '33 Umbrella 422', status: 'unavailable', cases: [], reason }]])
+        },
+      })
+      assert.equal(result.occurrences[0].status, 'unverified')
+      assert.match(result.occurrences[0].reason ?? '', expected)
+    }
   })
 
   it('distinguishes matches and mismatches for each occurrence while deduplicating lookups', async () => {
@@ -81,7 +163,10 @@ describe('citation-only verification', () => {
     const notFound = await check({ citation: '384 U.S. 436', status: 'not_found', cases: [] }, miranda)
     assert.equal(notFound.status, 'not_found')
     assert.match(notFound.reason ?? '', /citation lookup returned no match/)
-    for (const status of ['unsupported', 'unavailable', 'ambiguous'] as const) {
+    const unsupported = await check({ citation: '384 U.S. 436', status: 'unsupported', cases: [] })
+    assert.equal(unsupported.status, 'unsupported')
+    assert.match(unsupported.reason ?? '', /did not recognize the citation's reporter or format/)
+    for (const status of ['unavailable', 'ambiguous'] as const) {
       const result = await check({ citation: '384 U.S. 436', status, cases: [] })
       assert.equal(result.status, 'unverified')
       assert.ok(result.reason)

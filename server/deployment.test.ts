@@ -5,7 +5,42 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import express from 'express'
+import { rateLimit } from 'express-rate-limit'
+import { createServer as createViteServer } from 'vite'
 import { createFAQApp } from './app.ts'
+
+describe('development API proxy', () => {
+  it('strips forwarded IPs and applies the same local rate limit to spoofed headers', async () => {
+    const app = express()
+    app.get('/api/probe', rateLimit({ windowMs: 60_000, limit: 1 }), (request, response) => {
+      response.json({ forwarded: request.get('x-forwarded-for') ?? null, marker: request.get('x-test-marker') })
+    })
+    const backend = app.listen(0, '127.0.0.1')
+    await new Promise<void>(resolve => backend.once('listening', resolve))
+    let vite: Awaited<ReturnType<typeof createViteServer>> | undefined
+    try {
+      const target = `http://127.0.0.1:${(backend.address() as AddressInfo).port}`
+      vite = await createViteServer({
+        configFile: path.resolve('vite.config.ts'),
+        server: { host: '127.0.0.1', port: 0, strictPort: true, proxy: { '/api': { target } } },
+        logLevel: 'silent',
+      })
+      await vite.listen()
+      const address = vite.httpServer?.address()
+      assert.ok(address && typeof address !== 'string')
+      const url = `http://127.0.0.1:${address.port}/api/probe`
+      const first = await fetch(url, { headers: { 'x-forwarded-for': '203.0.113.1, 127.0.0.1', 'x-test-marker': 'preserved' } })
+      assert.equal(first.status, 200)
+      assert.deepEqual(await first.json(), { forwarded: null, marker: 'preserved' })
+      const second = await fetch(url, { headers: { 'x-forwarded-for': '203.0.113.2' } })
+      assert.equal(second.status, 429)
+    } finally {
+      await vite?.close()
+      await new Promise<void>((resolve, reject) => backend.close(error => error ? reject(error) : resolve()))
+    }
+  })
+})
 
 describe('production hosting options', () => {
   let server: Server

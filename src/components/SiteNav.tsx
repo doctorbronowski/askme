@@ -16,8 +16,8 @@ function SiteNav({ current }: { current: 'home' | 'ask' | 'askmerag' | 'trigger'
         {import.meta.env.DEV && (
           <a href={appPath('trigger')} aria-current={current === 'trigger' ? 'page' : undefined}>Auto Input</a>
         )}
-        <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Knowledge Base</a>
         <a href={appPath('legal')} aria-current={current === 'legal' ? 'page' : undefined}>Legal Verifier</a>
+        <a href={appPath('knowledge')} aria-current={current === 'knowledge' ? 'page' : undefined}>RAG Knowledge Base</a>
       </nav>
     </header>
   )

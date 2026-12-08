@@ -4,7 +4,7 @@ import type { CourtListenerResult } from './courtListener.ts'
 import { checkCitationIdentity, type IdentityMismatchReason } from './legalRetrieval.ts'
 import type { LegalStore } from './legalStore.ts'
 
-type CitationStatus = 'match' | 'case_mismatch' | 'year_mismatch' | 'court_mismatch' | 'not_found' | 'unverified'
+type CitationStatus = 'match' | 'case_mismatch' | 'year_mismatch' | 'court_mismatch' | 'not_found' | 'unsupported' | 'unverified'
 
 interface CitationResult {
   id: string
@@ -22,9 +22,15 @@ interface VerificationDependencies {
 }
 
 function unavailableReason(result: CourtListenerResult | undefined): string {
-  if (!result || result.status === 'unavailable') return 'CourtListener is unavailable; try again later.'
+  if (!result) return 'No CourtListener result was returned for this citation.'
+  if (result.status === 'unavailable') {
+    if (result.reason === 'not_configured') return 'CourtListener is not configured for citation lookup.'
+    if (result.reason === 'quota' || result.reason === 'rate_limited') return 'The citation lookup rate limit was reached; try again later.'
+    if (result.reason === 'invalid_response') return 'CourtListener returned an unexpected response for this citation.'
+    return 'The CourtListener lookup could not be completed; try again later.'
+  }
   if (result.status === 'ambiguous') return 'CourtListener returned multiple possible cases.'
-  if (result.status === 'unsupported') return 'This citation is not supported by CourtListener.'
+  if (result.status === 'unsupported') return "CourtListener did not recognize the citation's reporter or format."
   if (result.status === 'match') return 'CourtListener returned incomplete or conflicting case information.'
   return "CourtListener's citation lookup returned no match; this does not prove the citation is fake."
 }
@@ -36,14 +42,14 @@ export async function verifyCitations(
 ): Promise<{ occurrences: CitationResult[]; unsupportedCitations: string[] }> {
   const config = getConfig().legal
   const extracted = extractLegalCitations(pages, {
-    maxOccurrences: config.maxOccurrences, claimContextChars: config.claimContextChars, requireAdjacentCaseName: true,
+    maxOccurrences: config.maxOccurrences, claimContextChars: config.claimContextChars, requireAdjacentCaseName: true, includeUmbrella: true,
   })
   const occurrences = extracted.occurrences
   const citations = [...new Set(occurrences.map(occurrence => occurrence.normalizedCitation))]
   signal?.throwIfAborted()
   const [external, localEntries] = await Promise.all([
     citations.length ? dependencies.lookupCitations(citations, signal) : Promise.resolve(new Map<string, CourtListenerResult>()),
-    Promise.all(citations.map(async citation => {
+    Promise.all(citations.filter(citation => !citation.includes(' Umbrella ')).map(async citation => {
       const record = await dependencies.store.findCaseByCitation(citation)
       const aliases = record ? await dependencies.store.listCaseAliases(record.id) : []
       return [citation, { record, aliases }] as const
@@ -62,7 +68,11 @@ export async function verifyCitations(
       return { ...base, status: 'unverified', reason: 'CourtListener returned information for a different citation.' }
     }
     if (lookup?.status !== 'match' || lookup.cases.length !== 1) {
-      return { ...base, status: lookup?.status === 'not_found' ? 'not_found' : 'unverified', reason: unavailableReason(lookup) }
+      const status = lookup?.status === 'not_found' || lookup?.status === 'unsupported' ? lookup.status : 'unverified'
+      return { ...base, status, reason: unavailableReason(lookup) }
+    }
+    if (occurrence.normalizedCitation.includes(' Umbrella ')) {
+      return { ...base, status: 'unverified', reason: 'The Umbrella reporter is not supported for case verification.' }
     }
     const remote = lookup.cases[0]
     const localData = local.get(occurrence.normalizedCitation)

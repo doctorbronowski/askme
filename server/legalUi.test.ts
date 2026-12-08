@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { alignLegalOccurrences, CapabilitiesSchema, LEGAL_MODES, parseCitationResponse, parseLegalResponse, runLegalModes, type LegalResponse, type LegalRun } from '../src/legal/legalModel.ts'
+import { alignLegalOccurrences, CapabilitiesSchema, CitationCapabilitiesSchema, LEGAL_MODES, parseCitationResponse, parseLegalResponse, runLegalModes, type LegalResponse, type LegalRun } from '../src/legal/legalModel.ts'
 import { conversationHistory, parseAnswerLimits } from '../src/ask/answerModel.ts'
 
 function response(mode: 'llm' | 'rag' | 'verified'): LegalResponse {
@@ -23,6 +23,9 @@ function response(mode: 'llm' | 'rag' | 'verified'): LegalResponse {
 
 describe('legal UI response and comparison workflow', () => {
   it('validates citation-only result status, explanations, and occurrence IDs', () => {
+    assert.ok(CitationCapabilitiesSchema.safeParse({
+      uploadBytes: 1024, maxPages: 10, maxOccurrences: 50, uploadMode: 'public',
+    }).success)
     const occurrence = {
       id: 'p1-1', citation: '384 U.S. 436', page: 1, caseName: 'Miranda v. Arizona',
       citedYear: 1966, status: 'match', reason: null,
@@ -32,6 +35,13 @@ describe('legal UI response and comparison workflow', () => {
       occurrences: [{ ...occurrence, status: 'not_found', reason: 'CourtListener citation lookup returned no match.' }],
       unsupportedCitations: [],
     }).occurrences[0].status, 'not_found')
+    assert.equal(parseCitationResponse({
+      occurrences: [{ ...occurrence, status: 'unsupported', reason: "CourtListener did not recognize the citation's reporter or format." }],
+      unsupportedCitations: [],
+    }).occurrences[0].status, 'unsupported')
+    assert.throws(() => parseCitationResponse({
+      occurrences: [{ ...occurrence, status: 'unsupported', reason: null }], unsupportedCitations: [],
+    }), /invalid/)
     assert.throws(() => parseCitationResponse({ occurrences: [{ ...occurrence, status: 'unverified' }], unsupportedCitations: [] }), /invalid/)
     assert.throws(() => parseCitationResponse({ occurrences: [occurrence, occurrence], unsupportedCitations: [] }), /invalid/)
   })

@@ -113,8 +113,48 @@ describe('CourtListener citation lookup', () => {
     assert.equal((await lookup.lookup(['384 U.S. 436'])).get('384 U.S. 436')?.status, 'unsupported')
     response = Response.json(apiResult(300, [cluster(3), cluster(4, 'Gideon v. Wainwright', '1963-03-19')], '5 U.S. 137'))
     assert.equal((await lookup.lookup(['5 U.S. 137'])).get('5 U.S. 137')?.status, 'ambiguous')
+    response = new Response('bad request', { status: 400 })
+    assert.equal((await lookup.lookup(['573 U.S. 373'])).get('573 U.S. 373')?.status, 'unavailable')
     response = new Response('unavailable', { status: 503 })
     assert.equal((await lookup.lookup(['573 U.S. 373'])).get('573 U.S. 373')?.status, 'unavailable')
+  })
+
+  it('sends and correlates the Umbrella exception alongside U.S. citations', async () => {
+    setConfig(loadConfig({}))
+    const db = fakeStore()
+    const bodies: string[] = []
+    const lookup = createCourtListener({
+      token: 'test-token',
+      store: db.store,
+      async fetch(_input, init) {
+        const body = new URLSearchParams(String(init?.body))
+        bodies.push(body.toString())
+        if (body.has('text')) return Response.json(apiResult(404, [], '999 U.S. 123'))
+        return Response.json([{ ...apiResult(400, [], '33 Umbrella 422')[0], normalized_citations: [] }])
+      },
+    })
+    const result = await lookup.lookup(['999 U.S. 123', '033 umbrella 0422', '33 Umbrella 422', '12 F.3d 34'])
+    assert.equal(new URLSearchParams(bodies[0]).get('text'), '999 U.S. 123')
+    assert.deepEqual([...new URLSearchParams(bodies[1]).entries()], [['volume', '33'], ['reporter', 'Umbrella'], ['page', '422']])
+    assert.equal(bodies.length, 2)
+    assert.equal(result.get('33 Umbrella 422')?.status, 'unsupported')
+    assert.equal(result.get('999 U.S. 123')?.status, 'not_found')
+    assert.equal(result.has('12 F.3d 34'), false)
+    assert.equal(db.cache.has('33 Umbrella 422'), false)
+  })
+
+  it('does not mistake an HTTP error or a different citation for an Umbrella 400', async () => {
+    setConfig(loadConfig({}))
+    let response = new Response('bad request', { status: 400 })
+    const lookup = createCourtListener({
+      token: 'test-token', store: fakeStore().store,
+      async fetch() { return response },
+    })
+    assert.equal((await lookup.lookup(['33 Umbrella 422'])).get('33 Umbrella 422')?.status, 'unavailable')
+    response = Response.json([{ ...apiResult(400, [], '34 Umbrella 422')[0], normalized_citations: [] }])
+    const result = (await lookup.lookup(['33 Umbrella 422'])).get('33 Umbrella 422')
+    assert.equal(result?.status, 'unavailable')
+    assert.equal(result?.reason, 'invalid_response')
   })
 
   it('normalizes live citation objects and caches only their citation strings', async () => {
