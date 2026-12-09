@@ -5,11 +5,8 @@ import { isIP } from 'node:net'
 import { Readability } from '@mozilla/readability'
 import ipaddr from 'ipaddr.js'
 import { JSDOM } from 'jsdom'
-import { KnowledgeError, MAX_DOCUMENT_BYTES, parseHttpUrl } from './knowledgeService.ts'
-
-const MAX_RESPONSE_BYTES = 30_000_000
-const MAX_REDIRECTS = 3
-const IMPORT_TIMEOUT_MS = 15_000
+import { getConfig } from './config.ts'
+import { KnowledgeError, parseHttpUrl } from './knowledgeService.ts'
 
 interface Address {
   address: string
@@ -64,6 +61,7 @@ export async function resolveAddress(
 }
 
 export function requestPage(url: URL, address: Address, signal: AbortSignal): Promise<ImportResponse> {
+  const maxResponseBytes = getConfig().articleImport.maxResponseBytes
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(
       url,
@@ -85,7 +83,7 @@ export function requestPage(url: URL, address: Address, signal: AbortSignal): Pr
           return
         }
         const length = response.headers['content-length']
-        if (length && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) {
+        if (length && (!/^\d+$/.test(length) || Number(length) > maxResponseBytes)) {
           reject(new KnowledgeError('The article response is too large.', 413))
           response.destroy()
           return
@@ -94,7 +92,7 @@ export function requestPage(url: URL, address: Address, signal: AbortSignal): Pr
         const buffers: Buffer[] = []
         response.on('data', (chunk: Buffer) => {
           size += chunk.length
-          if (size > MAX_RESPONSE_BYTES) {
+          if (size > maxResponseBytes) {
             reject(new KnowledgeError('The article response is too large.', 413))
             response.destroy()
           } else {
@@ -134,11 +132,13 @@ export async function importArticle(input: unknown, dependencies: {
     throw new KnowledgeError('Confirm that you have permission to use the article and provide its URL.')
   }
   let url = parseHttpUrl(rawUrl.trim())
-  const signal = AbortSignal.timeout(IMPORT_TIMEOUT_MS)
+  const importLimits = getConfig().articleImport
+  const maxDocumentBytes = getConfig().kb.limitsFor('general').maxDocumentBytes
+  const signal = AbortSignal.timeout(importLimits.timeoutMs)
   const resolve = dependencies.resolve ?? resolveAddress
   const request = dependencies.request ?? requestPage
   try {
-    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    for (let redirects = 0; redirects <= importLimits.maxRedirects; redirects++) {
       signal.throwIfAborted()
       const address = await resolve(url.hostname, signal)
       if (!isPublicAddress(address.address)) {
@@ -146,7 +146,7 @@ export async function importArticle(input: unknown, dependencies: {
       }
       const response = await request(url, address, signal)
       if ([301, 302, 303, 307, 308].includes(response.status)) {
-        if (!response.location || redirects === MAX_REDIRECTS) {
+        if (!response.location || redirects === importLimits.maxRedirects) {
           throw new KnowledgeError('The article URL has too many redirects or an invalid redirect.', 502)
         }
         let redirected: URL
@@ -159,7 +159,7 @@ export async function importArticle(input: unknown, dependencies: {
         continue
       }
       if (response.status !== 200) throw new KnowledgeError(`Article fetch failed with HTTP ${response.status}.`, 502)
-      if (response.body.length > MAX_RESPONSE_BYTES) throw new KnowledgeError('The article response is too large.', 413)
+      if (response.body.length > importLimits.maxResponseBytes) throw new KnowledgeError('The article response is too large.', 413)
       if (response.contentEncoding && response.contentEncoding.toLowerCase() !== 'identity') {
         throw new KnowledgeError('Compressed article responses are not supported.', 415)
       }
@@ -180,11 +180,11 @@ export async function importArticle(input: unknown, dependencies: {
       if (contentType.startsWith('text/html')) {
         let tags = 0
         for (let index = text.indexOf('<'); index !== -1; index = text.indexOf('<', index + 1)) {
-          if (++tags > 50_000) throw new KnowledgeError('The article contains too much markup to process.', 413)
+          if (++tags > importLimits.maxTags) throw new KnowledgeError('The article contains too much markup to process.', 413)
         }
         const dom = new JSDOM(text, { url: url.href })
         try {
-          const article = new Readability(dom.window.document, { maxElemsToParse: 50_000 }).parse()
+          const article = new Readability(dom.window.document, { maxElemsToParse: importLimits.maxTags }).parse()
           if (!article?.textContent?.trim() || !article.title?.trim()) {
             throw new KnowledgeError('Could not extract a readable article. Paste the article text instead.', 422)
           }
@@ -195,7 +195,7 @@ export async function importArticle(input: unknown, dependencies: {
         }
       }
       if (!content) throw new KnowledgeError('The article contains no readable text.', 422)
-      if (Array.from(title).length > 255 || Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) {
+      if (Array.from(title).length > 255 || Buffer.byteLength(content, 'utf8') > maxDocumentBytes) {
         throw new KnowledgeError('The extracted article exceeds the ingestion size limit.', 413)
       }
       if (isJson) {

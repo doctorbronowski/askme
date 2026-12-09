@@ -1,3 +1,4 @@
+import { getConfig } from './config.ts'
 import type { FAQAnswerProvider } from './faqProvider.ts'
 import { HostedProvider } from './hostedProvider.ts'
 
@@ -15,7 +16,9 @@ export function createProviders(
   ollama: FAQAnswerProvider,
   ollamaModel: string,
   env: NodeJS.ProcessEnv,
+  options: { hostedTimeoutMs?: number } = {},
 ): ProviderEntry[] {
+  const hostedTimeoutMs = options.hostedTimeoutMs ?? getConfig().timeouts.hostedProviderMs
   const entries = [
     {
       id: 'groq',
@@ -64,7 +67,7 @@ export function createProviders(
           local: false,
           provider:
             key && model && freeConfirmed && freeModel
-              ? new HostedProvider(url, key, model, 60_000)
+              ? new HostedProvider(url, key, model, hostedTimeoutMs)
               : null,
         }
       },

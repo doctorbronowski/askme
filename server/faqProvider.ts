@@ -7,8 +7,14 @@ export interface KnowledgeContext {
   sources: Array<{ id: string; text: string }>
 }
 
+export interface FAQAnswerOptions {
+  signal?: AbortSignal
+  systemPrompt?: string
+  responseFormat?: 'json' | { name: string; schema: Record<string, unknown> }
+}
+
 export interface FAQAnswerProvider {
-  generateAnswer(question: string, history?: FAQMessage[], knowledge?: KnowledgeContext, options?: { signal?: AbortSignal }): Promise<string>
+  generateAnswer(question: string, history?: FAQMessage[], knowledge?: KnowledgeContext, options?: FAQAnswerOptions): Promise<string>
 }
 
 export const FAQ_SYSTEM_PROMPT =

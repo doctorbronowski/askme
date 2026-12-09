@@ -54,6 +54,26 @@ describe('OllamaProvider', () => {
     }
   })
 
+  it('requests JSON output only when explicitly selected', async () => {
+    const originalFetch = globalThis.fetch
+    const formats: unknown[] = []
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { format?: unknown }
+      formats.push(body.format)
+      return Response.json({ message: { content: '{"assessments":[]}' } })
+    }
+    try {
+      const provider = new OllamaProvider('http://localhost:11434', 'demo-model', 100)
+      const schema = { type: 'object', properties: { quote: { type: 'string' } }, required: ['quote'], additionalProperties: false }
+      await provider.generateAnswer('Return a quotation.', [], undefined, { responseFormat: { name: 'test_response', schema } })
+      await provider.generateAnswer('Return JSON.', [], undefined, { responseFormat: 'json' })
+      await provider.generateAnswer('Normal chat.')
+      assert.deepEqual(formats, [schema, 'json', undefined])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('aborts requests that exceed the configured timeout', async () => {
     const originalFetch = globalThis.fetch
     const provider = new OllamaProvider('http://ollama.test', 'demo-model', 5)

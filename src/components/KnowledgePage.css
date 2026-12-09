@@ -56,6 +56,27 @@
   resize: vertical;
 }
 
+.knowledge-panel .knowledge-select {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid #cbd9bf;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.knowledge-panel .knowledge-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.knowledge-panel .knowledge-base-summary {
+  margin: 10px 0 0;
+}
+
 .knowledge-panel .knowledge-checkbox {
   display: flex;
   align-items: baseline;
@@ -113,6 +134,13 @@
   overflow-wrap: anywhere;
 }
 
+/* The title wraps inside its own space so the buttons stay on the right. On a very narrow
+   screen the buttons drop to their own line, still right-aligned. */
+.knowledge-item-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
 .knowledge-actions,
 .knowledge-pagination {
   display: flex;
@@ -123,6 +151,16 @@
 .knowledge-pagination {
   justify-content: space-between;
   margin-top: 18px;
+}
+
+.knowledge-list .knowledge-actions {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Refresh / Re-embed row under the panel heading. */
+.knowledge-toolbar {
+  margin-top: 16px;
 }
 
 .knowledge-modal {

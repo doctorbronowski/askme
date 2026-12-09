@@ -21,7 +21,7 @@ const connection = await createConnection({
 })
 try {
   await migrateKnowledgeSchema(connection)
-  console.log('Knowledge schema migration 001 is ready.')
+  console.log('Knowledge schema migration 002 (knowledge bases) is ready.')
 } finally {
   await connection.end()
 }

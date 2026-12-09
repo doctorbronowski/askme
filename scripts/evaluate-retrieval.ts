@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { cosineSimilarity, getEmbedding, getEmbeddingModelIdentity } from '../server/embeddingService.ts'
-import { createRetrievalService, MIN_SIMILARITY } from '../server/retrievalService.ts'
+import { EMBEDDING_DIMENSIONS, cosineSimilarity, getEmbedding, getEmbeddingModelIdentity, type EmbeddingProvider } from '../server/embeddingService.ts'
+import { createRetrievalService, createStaticRetrievalStore, MIN_SIMILARITY } from '../server/retrievalService.ts'
 
 const documents = [
   { id: 'garden', content: 'The community greenhouse waters its tomato plants at dawn on Mondays and Thursdays. Volunteers check the soil before turning on the irrigation.' },
@@ -39,15 +39,22 @@ async function main() {
     publishedAt: null,
     embedding: JSON.stringify(vectors[index]),
     embeddingModel: identity,
-    embeddingDimensions: 768,
+    embeddingDimensions: EMBEDDING_DIMENSIONS,
   }))
   let latestQuery: number[] = []
-  const retrieval = createRetrievalService({
-    store: { async load() { return rows } },
-    async embed(question) {
-      latestQuery = await getEmbedding(question, 'query')
-      return latestQuery
+  const provider: EmbeddingProvider = {
+    identity: getEmbeddingModelIdentity,
+    embed: async (text, kind, options) => {
+      const vector = await getEmbedding(text, kind, options)
+      if (kind === 'query') latestQuery = vector
+      return vector
     },
+    batchEmbed: async (texts, kind, options) =>
+      Promise.all(texts.map((text) => getEmbedding(text, kind, options))),
+  }
+  const retrieval = createRetrievalService({
+    store: createStaticRetrievalStore(rows),
+    provider,
   })
   let correct = 0
   let unrelatedRejected = 0

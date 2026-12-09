@@ -1,5 +1,12 @@
 # React + TypeScript + Vite
 
+## Deployment archive
+
+The GitHub deployment workflow packages tracked, non-test TypeScript files
+throughout `server/`, including nested directories such as `server/legal/`.
+The remote validator accepts these nested paths while rejecting traversal,
+hidden path components, links, and duplicate archive entries.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

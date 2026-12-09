@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiUrl } from '../api.ts'
+import type { ProviderId } from '../ask/answerModel.ts'
 import './ProviderSelector.css'
 
-export type ProviderId = 'ollama' | 'groq' | 'openrouter' | 'gemini'
+export type { ProviderId } from '../ask/answerModel.ts'
 
 interface Provider {
   id: ProviderId
@@ -46,9 +47,11 @@ interface ProviderSelectorProps {
   value: ProviderId
   onChange: (provider: ProviderId) => void
   disabled: boolean
+  hostedNotice?: string
+  onAvailabilityChange?: (available: boolean) => void
 }
 
-function ProviderSelector({ value, onChange, disabled }: ProviderSelectorProps) {
+function ProviderSelector({ value, onChange, disabled, hostedNotice, onAvailabilityChange }: ProviderSelectorProps) {
   const id = useId()
   const [providers, setProviders] = useState<Provider[]>(FALLBACK_PROVIDERS)
   const [loading, setLoading] = useState(true)
@@ -97,6 +100,10 @@ function ProviderSelector({ value, onChange, disabled }: ProviderSelectorProps) 
 
   const selected = providers.find((provider) => provider.id === value)
 
+  useEffect(() => {
+    onAvailabilityChange?.(!loading && !!selected?.configured)
+  }, [loading, selected?.configured, onAvailabilityChange])
+
   return (
     <div className="provider-selector">
       <label htmlFor={id}>AI provider</label>
@@ -129,7 +136,7 @@ function ProviderSelector({ value, onChange, disabled }: ProviderSelectorProps) 
         )}
         {value !== 'ollama' && (
           <p className="provider-notice">
-            Your question and any conversation history will be sent over the internet.
+            {hostedNotice ?? 'Your question and any conversation history will be sent over the internet.'}{' '}
             Free-tier limits apply, and charges may apply if your account or model is not free.{' '}
             <a href={POLICY_URLS[value]} target="_blank" rel="noreferrer">
               Provider privacy and terms

@@ -1,13 +1,14 @@
 import { apiUrl } from '../api.ts'
-import type { ProviderId } from '../components/ProviderSelector.tsx'
+import type { FAQMessage, ProviderId } from './answerModel.ts'
+export { conversationHistory, errorMessage, type FAQMessage } from './answerModel.ts'
 
 export interface AnswerResponse {
   answer?: unknown
   error?: unknown
   status?: unknown
   sources?: unknown
-  details?: unknown
-  diagnostics?: unknown
+  incomplete?: unknown
+  code?: unknown
 }
 
 export interface KnowledgeSource {
@@ -34,27 +35,14 @@ export function isKnowledgeSource(value: unknown): value is KnowledgeSource {
     typeof source.truncated === 'boolean'
 }
 
-export interface FAQMessage {
-  role: 'user' | 'assistant'
-  content: string
-}
-
-export type CompareSide = { answer: string; sources?: KnowledgeSource[] } | { error: string }
-
-export function errorMessage(error: unknown): string {
-  return error instanceof TypeError
-    ? 'Could not reach the answer service. Check that the local app is running and try again.'
-    : error instanceof Error
-      ? error.message
-      : 'Something went wrong. Please try again.'
-}
+export type CompareSide = { answer: string; sources?: KnowledgeSource[]; incomplete?: boolean } | { error: string }
 
 export async function requestAnswer(
   question: string,
   history: FAQMessage[],
   provider: ProviderId,
   useKnowledge: boolean,
-): Promise<{ answer: string; sources?: KnowledgeSource[] }> {
+): Promise<{ answer: string; sources?: KnowledgeSource[]; incomplete?: boolean }> {
   const response = await fetch(apiUrl('answer'), {
     method: 'POST',
     headers: {
@@ -77,10 +65,7 @@ export async function requestAnswer(
   const result = parsed as AnswerResponse
 
   if (!response.ok) {
-    const errorMsg = typeof result.error === 'string' ? result.error : 'We could not get an answer. Please try again.'
-    const details = typeof result.details === 'string' ? `\n\nDetails: ${result.details}` : ''
-    const diagnostics = typeof result.diagnostics === 'string' ? `\n\nDiagnostics: ${result.diagnostics}` : ''
-    throw new Error(errorMsg + details + diagnostics)
+    throw new Error(typeof result.error === 'string' ? result.error : 'We could not get an answer. Please try again.')
   }
 
   const answer = result.answer
@@ -97,6 +82,12 @@ export async function requestAnswer(
       throw new Error('The knowledge answer service returned an invalid response. Please try again.')
     }
     sources = result.sources
+    if (result.incomplete === true) {
+      if (result.status !== 'answered') {
+        throw new Error('The knowledge answer service returned an invalid response. Please try again.')
+      }
+      return { answer, sources, incomplete: true }
+    }
   }
   return { answer, sources }
 }

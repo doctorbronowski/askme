@@ -1,6 +1,7 @@
 import {
   FAQ_SYSTEM_PROMPT,
   KNOWLEDGE_SYSTEM_PROMPT,
+  type FAQAnswerOptions,
   type FAQAnswerProvider,
   type FAQMessage,
   type KnowledgeContext,
@@ -33,7 +34,7 @@ export class HostedProvider implements FAQAnswerProvider {
     question: string,
     history: FAQMessage[] = [],
     knowledge?: KnowledgeContext,
-    options?: { signal?: AbortSignal },
+    options?: FAQAnswerOptions,
   ): Promise<string> {
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
@@ -48,8 +49,13 @@ export class HostedProvider implements FAQAnswerProvider {
         body: JSON.stringify({
           model: this.model,
           stream: false,
+          ...(options?.responseFormat ? {
+            response_format: options.responseFormat === 'json'
+              ? { type: 'json_object' }
+              : { type: 'json_schema', json_schema: { ...options.responseFormat, strict: true } },
+          } : {}),
           messages: [
-            { role: 'system', content: knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT },
+            { role: 'system', content: options?.systemPrompt ?? (knowledge ? KNOWLEDGE_SYSTEM_PROMPT : FAQ_SYSTEM_PROMPT) },
             ...history,
             ...(knowledge
               ? [{
@@ -66,7 +72,9 @@ export class HostedProvider implements FAQAnswerProvider {
       if (!response.ok) {
         if (response.status === 400) {
           throw new HostedProviderError(
-            'Provider rejected the request. Check the model and provider settings.',
+            options?.responseFormat && options.responseFormat !== 'json'
+              ? 'Provider rejected the schema-constrained request. Check that the configured model supports strict JSON schemas.'
+              : 'Provider rejected the request. Check the model and provider settings.',
           )
         }
         if (response.status === 401 || response.status === 403) {
