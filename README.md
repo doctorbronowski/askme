@@ -1,82 +1,49 @@
-# React + TypeScript + Vite
+# Ask Me
 
-## Deployment archive
+Ask Me is a demonstration application for exploring AI-powered question
+answering, retrieval-augmented generation (RAG), and legal citation
+verification.
 
-The GitHub deployment workflow packages tracked, non-test TypeScript files
-throughout `server/`, including nested directories such as `server/legal/`.
-The remote validator accepts these nested paths while rejecting traversal,
-hidden path components, links, and duplicate archive entries.
+## Features
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+- **Ask a question:** Have a conversation with a selected AI provider, including
+  follow-up questions.
+- **Compare answers with RAG:** Compare responses to prepared questions with
+  and without information retrieved from the knowledge base. RAG responses
+  can include the sources used to answer.
+- **Manage knowledge:** Browse and inspect articles in general and legal
+  knowledge bases. Authorized users can add, delete, and re-embed articles,
+  including reviewing an article imported from a URL before saving it.
+- **Verify legal citations:** Check supported U.S. Reports citations in a
+  sample brief against CourtListener. The verifier can identify potential
+  mismatches in citation details; its RAG citation analysis is not yet
+  available.
 
-Currently, two official plugins are available:
+## AI providers and data
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Ask Me supports hosted AI providers including Groq, OpenRouter, and Gemini;
+availability depends on the provider and model. Knowledge retrieval uses
+stored article embeddings, which can be generated with Gemini.
 
-## React Compiler
+When a hosted AI provider is selected, questions and conversation context are
+sent to that provider. RAG requests may also send matching article excerpts.
+Embedding providers may receive article or query text, and citation
+verification sends citation strings to CourtListener. Consider the sensitivity
+of information before submitting it or adding it to a knowledge base, and
+review the applicable providers' terms and policies.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Technology
 
-## Expanding the ESLint configuration
+- **Frontend:** React, TypeScript, Vite, and Material UI
+- **Backend:** Node.js, Express, and TypeScript
+- **Data:** MySQL or MariaDB for knowledge and legal data
+- **Quality:** Biome, the Node.js test runner, and TypeScript
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Limitations
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+AI-generated answers can be incomplete or incorrect. Check sources and verify
+important information independently.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
-
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+The legal citation verifier is a software demonstration, not legal advice. It
+does not assess legal arguments or determine whether a case remains good law.
+An unverified citation is not necessarily invalid.
