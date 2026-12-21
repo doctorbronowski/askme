@@ -72,7 +72,7 @@ export function requestPage(url: URL, address: Address, signal: AbortSignal): Pr
         headers: {
           Accept: 'text/html, text/plain;q=0.9, application/json;q=0.9',
           'Accept-Encoding': 'identity',
-          'User-Agent': 'HyporiKnowledgeImporter/1.0',
+          'User-Agent': 'AskmeKnowledgeImporter/1.0',
         },
       },
       (response) => {

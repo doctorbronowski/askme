@@ -250,7 +250,7 @@ describe('FAQ API', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Hypori-Request': '1',
+          'X-Askme-Request': '1',
           Origin: baseUrl,
         },
         body: JSON.stringify({ question: 'Legal question', useKnowledge: true }),

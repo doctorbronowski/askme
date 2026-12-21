@@ -122,10 +122,10 @@ describe('legal API routes', () => {
         },
       },
     }, async url => {
-      const capabilities = await fetch(`${url}/citation-capabilities`, { headers: { 'x-hypori-request': '1' } })
+      const capabilities = await fetch(`${url}/citation-capabilities`, { headers: { 'x-askme-request': '1' } })
       assert.equal(capabilities.status, 200)
       const result = await fetch(`${url}/verify-citations`, {
-        method: 'POST', headers: { 'x-hypori-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
+        method: 'POST', headers: { 'x-askme-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
       })
       assert.equal(result.status, 200)
       const body = await result.json() as { occurrences: Array<{ status: string }> }
@@ -138,14 +138,18 @@ describe('legal API routes', () => {
     await withLegalServer({ LEGAL_UPLOAD_MODE: 'authenticated' }, {}, async url => {
       const noHeader = await fetch(`${url}/verify-citations`, { method: 'POST', body: form(Buffer.from('%PDF- test'), {}) })
       assert.equal(noHeader.status, 403)
+      const wrongHeader = await fetch(`${url}/verify-citations`, {
+        method: 'POST', headers: { 'x-askme-request': 'wrong' }, body: form(Buffer.from('%PDF- test'), {}),
+      })
+      assert.equal(wrongHeader.status, 403)
       const locked = await fetch(`${url}/verify-citations`, {
-        method: 'POST', headers: { 'x-hypori-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
+        method: 'POST', headers: { 'x-askme-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
       })
       assert.equal(locked.status, 401)
     })
     await withLegalServer({}, {}, async url => {
       const wrongSample = await fetch(`${url}/verify-citations`, {
-        method: 'POST', headers: { 'x-hypori-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
+        method: 'POST', headers: { 'x-askme-request': '1' }, body: form(Buffer.from('%PDF- test'), {}),
       })
       assert.equal(wrongSample.status, 403)
     })
@@ -153,7 +157,7 @@ describe('legal API routes', () => {
 
   it('allows public citation verification without unlocking while keeping the legacy analysis API sample-only', async () => {
     await withLegalServer({ LEGAL_UPLOAD_MODE: 'public', LEGAL_UPLOAD_MAX_BYTES: '1024' }, {}, async url => {
-      const headers = { 'x-hypori-request': '1' }
+      const headers = { 'x-askme-request': '1' }
       const capabilities = await fetch(`${url}/citation-capabilities`, { headers })
       assert.equal((await capabilities.json() as { uploadMode: string }).uploadMode, 'public')
       const custom = Buffer.from('%PDF- custom brief')
@@ -180,7 +184,7 @@ describe('legal API routes', () => {
 
   it('includes the legal-base opinion catalog and selection limit in capabilities', async () => {
     await withLegalServer({}, { router: opinionOptions() }, async url => {
-      const result = await fetch(`${url}/capabilities`, { headers: { 'x-hypori-request': '1' } })
+      const result = await fetch(`${url}/capabilities`, { headers: { 'x-askme-request': '1' } })
       assert.equal(result.status, 200)
       const body = await result.json() as { opinions: typeof opinions; limits: { maxSelectedOpinions: number } }
       assert.deepEqual(body.opinions, opinions)
@@ -197,7 +201,7 @@ describe('legal API routes', () => {
             const fields: Record<string, string> = { mode, provider: 'ollama' }
             if (raw !== undefined) fields.opinionIds = raw
             const result = await fetch(`${url}/analyze`, {
-              method: 'POST', headers: { 'x-hypori-request': '1' },
+              method: 'POST', headers: { 'x-askme-request': '1' },
               body: form(Buffer.from('%PDF- test'), fields),
             })
             assert.equal(result.status, 400, `${mode}: ${raw}`)
@@ -249,7 +253,7 @@ describe('legal API routes', () => {
         },
       }, async url => {
         const result = await fetch(`${url}/analyze`, {
-          method: 'POST', headers: { 'x-hypori-request': '1' },
+          method: 'POST', headers: { 'x-askme-request': '1' },
           body: form(Buffer.from('%PDF- test'), { mode, provider: 'ollama', opinionIds: '[31,33]' }),
         })
         assert.equal(result.status, 200)
@@ -306,7 +310,7 @@ describe('legal API routes', () => {
     await withLegalServer({}, {}, async (url) => {
       const response = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(sample),
       })
       assert.equal(response.status, 200)
@@ -321,28 +325,28 @@ describe('legal API routes', () => {
     await withLegalServer({}, {}, async (url) => {
       const invalid = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(Buffer.from('not a PDF')),
       })
       assert.equal(invalid.status, 400)
 
       const wrongMode = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(fakePdf, { mode: 'external', provider: 'ollama' }),
       })
       assert.equal(wrongMode.status, 400)
 
       const unknownField = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(fakePdf, { mode: 'llm', provider: 'ollama', extra: 'unexpected' }),
       })
       assert.equal(unknownField.status, 400)
 
       const nonSample = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(fakePdf),
       })
       assert.equal(nonSample.status, 403)
@@ -353,7 +357,7 @@ describe('legal API routes', () => {
     await withLegalServer({ LEGAL_UPLOAD_MAX_BYTES: '1024' }, {}, async (url) => {
       const response = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(1_100)])),
       })
       assert.equal(response.status, 413)
@@ -362,12 +366,12 @@ describe('legal API routes', () => {
     await withLegalServer({ LEGAL_RATE_LIMIT: '1' }, {}, async (url) => {
       const first = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
       })
       assert.equal(first.status, 400)
       const second = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
       })
       assert.equal(second.status, 429)
     })
@@ -378,7 +382,7 @@ describe('legal API routes', () => {
     await withLegalServer({ LEGAL_UPLOAD_MODE: 'authenticated' }, {}, async (url) => {
       const locked = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(customPdf),
       })
       assert.equal(locked.status, 401)
@@ -387,7 +391,7 @@ describe('legal API routes', () => {
     await withLegalServer({ LEGAL_UPLOAD_MODE: 'authenticated' }, { unlocked: true }, async (url) => {
       const unlocked = await fetch(`${url}/analyze`, {
         method: 'POST',
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
         body: form(customPdf),
       })
       assert.equal(unlocked.status, 200)
@@ -410,7 +414,7 @@ describe('legal API routes', () => {
       }, async (url) => {
         const response = await fetch(`${url}/analyze`, {
           method: 'POST',
-          headers: { 'x-hypori-request': '1' },
+          headers: { 'x-askme-request': '1' },
           body: form(Buffer.from('%PDF- test'), { mode: 'llm', provider: 'groq' }),
         })
         assert.equal(response.status, error.status)

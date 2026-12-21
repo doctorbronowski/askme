@@ -225,7 +225,7 @@ describe('knowledge MySQL store', () => {
     const generalDb = fakeConnection({ baseCounts: { 1: 199 } })
     const store = createMysqlKnowledgeStore(() => ({ async getConnection() { return generalDb.connection } }))
     await store.save(1, 'general', validateDocument(document), ['one'], [vector], modelIdentity)
-    assert.deepEqual(generalDb.lockNames, ['hypori_kb_1'])
+    assert.deepEqual(generalDb.lockNames, ['askme_kb_1'])
     assert.deepEqual(generalDb.documentBaseIds, [1])
 
     const legalEmptyDb = fakeConnection({ baseCounts: { 2: 0 } })
@@ -286,7 +286,7 @@ describe('knowledge MySQL store', () => {
             return [{ insertId: sql.startsWith('INSERT INTO knowledge_documents') ? ++insertId : 0 } as T, []]
           },
           async beginTransaction() {
-            if (pauseFirstBase && connectionLock === 'hypori_kb_1') {
+            if (pauseFirstBase && connectionLock === 'askme_kb_1') {
               pauseFirstBase = false
               signalFirstTransaction?.()
               await firstTransactionGate
@@ -310,7 +310,7 @@ describe('knowledge MySQL store', () => {
     releaseFirstTransaction?.()
 
     assert.deepEqual([await firstInsert, otherBaseInsert].sort(), [1, 2])
-    assert.deepEqual(lockNames, ['hypori_kb_1', 'hypori_kb_1', 'hypori_kb_2'])
+    assert.deepEqual(lockNames, ['askme_kb_1', 'askme_kb_1', 'askme_kb_2'])
   })
 
   it('re-embeds and updates only the selected base', async () => {

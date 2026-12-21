@@ -44,7 +44,7 @@ function isSameOrigin(request: Request): boolean {
 }
 
 function requestGuard(request: Request, response: Response): boolean {
-  if (request.get('x-hypori-request') !== '1' || !isSameOrigin(request)) {
+  if (request.get('x-askme-request') !== '1' || !isSameOrigin(request)) {
     response.status(403).json({ error: 'Legal requests must originate from this application.' })
     return false
   }

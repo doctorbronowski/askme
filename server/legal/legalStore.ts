@@ -333,7 +333,7 @@ export function createLegalStore(getPool: () => Pool = getKnowledgePool): LegalS
       try {
         const [lockRows] = await connection.query<LockRow[]>(
           'SELECT GET_LOCK(?, ?) AS acquired',
-          [`hypori_kb_${baseId}`, getConfig().kb.lockWaitSeconds],
+          [`askme_kb_${baseId}`, getConfig().kb.lockWaitSeconds],
         )
         if (lockRows[0]?.acquired !== 1) throw new Error('Knowledge database is busy; re-embedding could not acquire the legal-base lock.')
         locked = true
@@ -385,7 +385,7 @@ export function createLegalStore(getPool: () => Pool = getKnowledgePool): LegalS
         try {
           const [lockRows] = await connection.query<LockRow[]>(
             'SELECT RELEASE_LOCK(?) AS acquired',
-            [`hypori_kb_${baseId}`],
+            [`askme_kb_${baseId}`],
           )
           if (lockRows[0]?.acquired !== 1) throw new Error('Could not release the legal-base lock.')
         } catch (error) {
