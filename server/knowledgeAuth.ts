@@ -226,8 +226,8 @@ export function requireKnowledgeAuth() {
       return
     }
 
-    if (req.get('x-hypori-request') !== '1') {
-      res.status(403).json({ error: 'Missing required X-Hypori-Request header.' })
+    if (req.get('x-askme-request') !== '1') {
+      res.status(403).json({ error: 'Missing required X-Askme-Request header.' })
       return
     }
 

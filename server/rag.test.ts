@@ -78,7 +78,7 @@ describe('knowledge answer API', () => {
   async function ask(body: object, headers: Record<string, string> = {}) {
     return fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1', ...headers },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1', ...headers },
       body: JSON.stringify(body),
     })
   }
@@ -93,6 +93,16 @@ describe('knowledge answer API', () => {
   it('rejects untrusted or invalid knowledge requests before retrieval', async () => {
     const count = questions.length
     const hostedCount = hostedCalls.length
+
+    const invalidHeaders: Record<string, string>[] = [{}, { 'x-askme-request': 'wrong' }]
+    for (const headers of invalidHeaders) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ question: 'Hello', useKnowledge: true }),
+      })
+      assert.equal(response.status, 403)
+    }
     
     // Cross-origin request (origin=https://evil.example, host=127.0.0.1) should be rejected
     assert.equal((await ask({ question: 'Hello', provider: 'groq', useKnowledge: true }, { origin: 'https://evil.example' })).status, 403)
@@ -107,7 +117,7 @@ describe('knowledge answer API', () => {
     const invalidHost = await new Promise<number>((resolve, reject) => {
       const request = httpRequest(url, {
         method: 'POST',
-        headers: { host: 'evil.example', 'content-type': 'application/json', 'x-hypori-request': '1' },
+        headers: { host: 'evil.example', 'content-type': 'application/json', 'x-askme-request': '1' },
       }, (response) => {
         response.resume()
         resolve(response.statusCode ?? 0)
@@ -292,7 +302,7 @@ describe('knowledge answer API', () => {
         const testUrl = `http://127.0.0.1:${(testServer.address() as AddressInfo).port}/api/answer`
         const response = await fetch(testUrl, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+          headers: { 'content-type': 'application/json', 'x-askme-request': '1' },
           body: JSON.stringify({ question: 'Question', useKnowledge: true }),
         })
         assert.equal(response.status, 504)

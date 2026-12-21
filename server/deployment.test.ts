@@ -102,7 +102,7 @@ describe('production hosting options', () => {
       // POST without session returns 401 (not authenticated)
       const noAuth = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Hypori-Request': '1' },
+        headers: { 'Content-Type': 'application/json', 'X-Askme-Request': '1' },
         body: JSON.stringify({ content: 'a'.repeat(70_000) }),
       })
       assert.equal(noAuth.status, 401)
@@ -124,7 +124,7 @@ describe('production hosting options', () => {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json', 
-          'X-Hypori-Request': '1',
+          'X-Askme-Request': '1',
           'Cookie': cookie
         },
         body: JSON.stringify({ content: 'a'.repeat(70_000) }),

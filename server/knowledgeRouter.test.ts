@@ -21,15 +21,15 @@ describe('knowledge API', () => {
     const app = express()
     
     // Cookie parser
-    app.use((_req: any, _res, next) => {
-      const req = _req
+    app.use((req, _res, next) => {
       const cookieHeader = req.get('cookie') || ''
-      req.cookies = {}
+      const cookies: Record<string, string> = {}
+      req.cookies = cookies
       if (cookieHeader) {
         cookieHeader.split(';').forEach((cookie: string) => {
           const [name, ...rest] = cookie.trim().split('=')
           if (name && rest.length > 0) {
-            req.cookies[decodeURIComponent(name)] = decodeURIComponent(rest.join('='))
+            cookies[decodeURIComponent(name)] = decodeURIComponent(rest.join('='))
           }
         })
       }
@@ -125,7 +125,7 @@ describe('knowledge API', () => {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-hypori-request': '1',
+        'x-askme-request': '1',
         'cookie': cookieHeader,
       },
       body: JSON.stringify(body),
@@ -140,16 +140,21 @@ describe('knowledge API', () => {
     // Middleware order: JSON parser -> requireKnowledgeAuth -> endpoint handler
     // JSON parsing errors (400) take precedence over auth errors (401)
     
-    // Missing X-Hypori-Request on read endpoint - 403
+    // Missing X-Askme-Request on read endpoint - 403
     const readNoHeader = await fetch(`${baseUrl}/api/knowledge/documents`, {
       headers: { 'content-type': 'application/json' },
     })
-    assert.equal(readNoHeader.status, 403, 'Read without X-Hypori-Request header should be 403')
+    assert.equal(readNoHeader.status, 403, 'Read without X-Askme-Request header should be 403')
+
+    const readWrongHeader = await fetch(`${baseUrl}/api/knowledge/documents`, {
+      headers: { 'x-askme-request': 'wrong' },
+    })
+    assert.equal(readWrongHeader.status, 403)
 
     // Malformed JSON on POST - 400 (JSON parsing error, before auth middleware)
     const malformed = await fetch(`${baseUrl}/api/knowledge/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1' },
       body: '{',
     })
     assert.equal(malformed.status, 400, 'POST with malformed JSON should be 400 (parsing error)')
@@ -158,7 +163,7 @@ describe('knowledge API', () => {
     // Since JSON is valid, auth middleware runs and checks content-type, but fails on knowledgeUnlocked first
     const wrongContentType = await fetch(`${baseUrl}/api/knowledge/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'text/plain', 'x-hypori-request': '1' },
+      headers: { 'content-type': 'text/plain', 'x-askme-request': '1' },
       body: '{}',
     })
     assert.equal(wrongContentType.status, 401, 'POST without session should be 401 (auth checked before content-type)')
@@ -166,7 +171,7 @@ describe('knowledge API', () => {
     // Cross-origin write (without valid session, returns 401 for auth failure)
     const crossOrigin = await fetch(`${baseUrl}/api/knowledge/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1', origin: 'https://evil.example' },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1', origin: 'https://evil.example' },
       body: '{}',
     })
     assert.equal(crossOrigin.status, 401, 'Write without valid session should be 401 (not authenticated)')
@@ -174,7 +179,7 @@ describe('knowledge API', () => {
     // Oversized body - 413 (caught by express.json() payload size check)
     const oversized = await fetch(`${baseUrl}/api/knowledge/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1' },
       body: JSON.stringify({ content: 'a'.repeat(800_000) }),
     })
     assert.equal(oversized.status, 413, 'Oversized body should be 413')
@@ -190,7 +195,7 @@ describe('knowledge API', () => {
     const cookies = unlockRes.headers.getSetCookie()
     const cookieHeader = cookies.length > 0 ? cookies.join('; ') : ''
 
-    const headers = { 'content-type': 'application/json', 'x-hypori-request': '1', 'cookie': cookieHeader }
+    const headers = { 'content-type': 'application/json', 'x-askme-request': '1', 'cookie': cookieHeader }
     const invalid = await fetch(`${baseUrl}/api/knowledge/documents`, {
       method: 'POST', headers, body: JSON.stringify({ bad: true }),
     })
@@ -205,7 +210,7 @@ describe('knowledge API', () => {
   })
 
   it('lists and inspects articles with validated pagination and IDs', async () => {
-    const headers = { 'x-hypori-request': '1' }
+    const headers = { 'x-askme-request': '1' }
     const list = await fetch(`${baseUrl}/api/knowledge/documents?page=2`, { headers })
     assert.equal(list.status, 200)
     assert.deepEqual(await list.json(), {
@@ -228,7 +233,7 @@ describe('knowledge API', () => {
   })
 
   it('scopes base routes and returns 404 for wrong-base IDs and unknown slugs', async () => {
-    const readHeaders = { 'x-hypori-request': '1' }
+    const readHeaders = { 'x-askme-request': '1' }
     const list = await fetch(`${baseUrl}/api/knowledge/bases/legal/documents`, { headers: readHeaders })
     assert.equal(list.status, 200)
     assert.equal(listedBaseId, 2)
@@ -255,7 +260,7 @@ describe('knowledge API', () => {
     for (const [method, path] of mutations) {
       const unauthorized = await fetch(`${baseUrl}/api/knowledge${path}`, {
         method,
-        headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+        headers: { 'content-type': 'application/json', 'x-askme-request': '1' },
         body: method === 'POST' ? JSON.stringify({ target: 'gemini' }) : '{}',
       })
       assert.equal(unauthorized.status, 401, `${method} ${path} must require the knowledge-admin session`)
@@ -269,7 +274,7 @@ describe('knowledge API', () => {
     const cookies = unlock.headers.getSetCookie().join('; ')
     const legalInsert = await fetch(`${baseUrl}/api/knowledge/bases/legal/documents`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1', cookie: cookies },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1', cookie: cookies },
       body: JSON.stringify({ title: 'Legal', content: 'Opinion text' }),
     })
     assert.equal(legalInsert.status, 201)
@@ -281,7 +286,7 @@ describe('knowledge API', () => {
     assert.equal(missingHeader.status, 403)
 
     const response = await fetch(`${baseUrl}/api/knowledge/bases`, {
-      headers: { 'x-hypori-request': '1' },
+      headers: { 'x-askme-request': '1' },
     })
     assert.equal(response.status, 200)
     assert.deepEqual(await response.json(), {
@@ -310,7 +315,7 @@ describe('knowledge API', () => {
     failGeneralResolution = true
     try {
       const response = await fetch(`${baseUrl}/api/knowledge/documents`, {
-        headers: { 'x-hypori-request': '1' },
+        headers: { 'x-askme-request': '1' },
       })
       assert.equal(response.status, 503)
       assert.deepEqual(await response.json(), { error: 'General base unavailable.' })
@@ -319,14 +324,14 @@ describe('knowledge API', () => {
     }
   })
 
-  it('requires auth headers and credentials for writes, only X-Hypori-Request for reads', async () => {
-    const readHeaders = { 'x-hypori-request': '1' }
+  it('requires auth headers and credentials for writes, only X-Askme-Request for reads', async () => {
+    const readHeaders = { 'x-askme-request': '1' }
 
     // Reads work without auth
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents`, { headers: readHeaders })).status, 200)
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents/3`, { headers: readHeaders })).status, 200)
 
-    // Reads fail without X-Hypori-Request
+    // Reads fail without X-Askme-Request
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents`, { headers: {} })).status, 403)
     assert.equal((await fetch(`${baseUrl}/api/knowledge/documents/3`, { headers: {} })).status, 403)
 
@@ -337,13 +342,13 @@ describe('knowledge API', () => {
     // No cookie (not authenticated) - auth check happens first, before content-type
     assert.equal((await fetch(url, {
       method: 'DELETE',
-      headers: { 'x-hypori-request': '1' },
+      headers: { 'x-askme-request': '1' },
     })).status, 401)
 
     // No cookie with explicit content-type still fails auth (401 not 415)
     assert.equal((await fetch(url, {
       method: 'DELETE',
-      headers: { 'content-type': 'application/json', 'x-hypori-request': '1' },
+      headers: { 'content-type': 'application/json', 'x-askme-request': '1' },
       body: '{}',
     })).status, 401)
 
@@ -359,10 +364,16 @@ describe('knowledge API', () => {
     const cookie = unlockRes.headers.get('set-cookie')
     assert.ok(cookie)
 
+    const invalidHeaders: Record<string, string>[] = [{}, { 'x-askme-request': 'wrong' }]
+    for (const header of invalidHeaders) {
+      const headers: Record<string, string> = { 'cookie': cookie, 'content-type': 'application/json', ...header }
+      assert.equal((await fetch(url, { method: 'DELETE', headers })).status, 403)
+    }
+
     // With valid session, wrong content-type for write should return 415
     assert.equal((await fetch(url, {
       method: 'DELETE',
-      headers: { 'cookie': cookie!, 'x-hypori-request': '1', 'content-type': 'text/plain' },
+      headers: { 'cookie': cookie, 'x-askme-request': '1', 'content-type': 'text/plain' },
     })).status, 415)
   })
 
@@ -378,7 +389,7 @@ describe('knowledge API', () => {
 
     const headers = {
       'content-type': 'application/json',
-      'x-hypori-request': '1',
+      'x-askme-request': '1',
       'cookie': cookieHeader,
     }
 

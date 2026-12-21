@@ -121,7 +121,7 @@ export function createCourtListenerStore(getPool: () => Pool = getKnowledgePool)
       try {
         const [lockRows] = await connection.query<Array<RowDataPacket & { acquired: number | null }>>(
           'SELECT GET_LOCK(?, ?) AS acquired',
-          ['hypori_courtlistener_budget', getConfig().kb.lockWaitSeconds],
+          ['askme_courtlistener_budget', getConfig().kb.lockWaitSeconds],
         )
         if (lockRows[0]?.acquired !== 1) throw new Error('Could not acquire the CourtListener request-budget lock.')
         locked = true
@@ -170,7 +170,7 @@ export function createCourtListenerStore(getPool: () => Pool = getKnowledgePool)
         try {
           const [lockRows] = await connection.query<Array<RowDataPacket & { acquired: number | null }>>(
             'SELECT RELEASE_LOCK(?) AS acquired',
-            ['hypori_courtlistener_budget'],
+            ['askme_courtlistener_budget'],
           )
           if (lockRows[0]?.acquired !== 1) throw new Error('Could not release the CourtListener request-budget lock.')
         } catch (error) {

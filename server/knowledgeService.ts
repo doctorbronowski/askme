@@ -117,7 +117,7 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
       let failure: unknown
       let documentId: number | undefined
       try {
-        const lockName = `hypori_kb_${baseId}`
+        const lockName = `askme_kb_${baseId}`
         const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, ?) AS acquired', [lockName, getConfig().kb.lockWaitSeconds])
         if (lockRows[0]?.acquired !== 1) {
           throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
@@ -175,7 +175,7 @@ export function createMysqlKnowledgeStore(getPool: () => { getConnection(): Prom
       }
       if (locked) {
         try {
-          const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`hypori_kb_${baseId}`])
+          const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`askme_kb_${baseId}`])
           if (rows[0]?.acquired !== 1) throw new Error('Could not release knowledge ingestion lock.')
         } catch (error) {
           connection.destroy()
@@ -316,7 +316,7 @@ export function createKnowledgeService(options: {
 
         try {
           // Acquire lock
-          const lockName = `hypori_kb_${baseId}`
+          const lockName = `askme_kb_${baseId}`
           const [lockRows] = await connection.query<LockRow[]>('SELECT GET_LOCK(?, ?) AS acquired', [lockName, getConfig().kb.lockWaitSeconds])
           if (lockRows[0]?.acquired !== 1) {
             throw new KnowledgeError('Knowledge database is busy. Please try again.', 503)
@@ -439,7 +439,7 @@ export function createKnowledgeService(options: {
         } finally {
           if (locked) {
             try {
-              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`hypori_kb_${baseId}`])
+              const [rows] = await connection.query<LockRow[]>('SELECT RELEASE_LOCK(?) AS acquired', [`askme_kb_${baseId}`])
               if (rows[0]?.acquired !== 1) {
                 console.error('Could not release knowledge lock.')
               }

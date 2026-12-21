@@ -49,8 +49,8 @@ export function createKnowledgeRouter(options: KnowledgeRouterOptions = {}) {
   router.use(express.json({ limit: getConfig().kb.jsonBodyLimit }), jsonBodyError)
 
   function requireReadHeader(request: Request, response: Response): boolean {
-    if (request.get('x-hypori-request') === '1') return true
-    response.status(403).json({ error: 'Missing required X-Hypori-Request header.' })
+    if (request.get('x-askme-request') === '1') return true
+    response.status(403).json({ error: 'Missing required X-Askme-Request header.' })
     return false
   }
 

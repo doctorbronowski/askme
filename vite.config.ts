@@ -8,10 +8,12 @@ export default defineConfig(({ command }) => ({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
-    allowedHosts: ['hypori.local.com'],
+    port: 5175,
+    strictPort: true,
+    allowedHosts: ['askme.local.com'],
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:3001',
+        target: 'http://127.0.0.1:3002',
         changeOrigin: false,
         configure(proxy) {
           proxy.on('proxyReq', proxyRequest => {

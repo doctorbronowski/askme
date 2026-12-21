@@ -25,7 +25,7 @@ async function readResponse(response: Response): Promise<unknown> {
 
 export async function fetchLegalCapabilities(signal: AbortSignal): Promise<LegalCapabilities> {
   const value = await readResponse(await fetch(apiUrl('legal/capabilities'), {
-    headers: { 'X-Hypori-Request': '1' }, signal,
+    headers: { 'X-Askme-Request': '1' }, signal,
   }))
   const parsed = CapabilitiesSchema.safeParse(value)
   if (!parsed.success) throw new Error('The legal service returned invalid capabilities.')
@@ -34,7 +34,7 @@ export async function fetchLegalCapabilities(signal: AbortSignal): Promise<Legal
 
 export async function fetchCitationCapabilities(signal: AbortSignal): Promise<CitationCapabilities> {
   const value = await readResponse(await fetch(apiUrl('legal/citation-capabilities'), {
-    headers: { 'X-Hypori-Request': '1' }, signal,
+    headers: { 'X-Askme-Request': '1' }, signal,
   }))
   const parsed = CitationCapabilitiesSchema.safeParse(value)
   if (!parsed.success) throw new Error('The legal service returned invalid citation verifier capabilities.')
@@ -45,7 +45,7 @@ export async function requestCitationVerification(file: File, signal: AbortSigna
   const body = new FormData()
   body.set('brief', file)
   const response = await fetch(apiUrl('legal/verify-citations'), {
-    method: 'POST', headers: { 'X-Hypori-Request': '1' }, body, signal,
+    method: 'POST', headers: { 'X-Askme-Request': '1' }, body, signal,
   })
   return parseCitationResponse(await readResponse(response))
 }
@@ -57,7 +57,7 @@ export async function requestLegalAnalysis(file: File, mode: LegalMode, provider
   body.set('provider', provider)
   if (mode !== 'llm') body.set('opinionIds', JSON.stringify(opinionIds))
   const response = await fetch(apiUrl('legal/analyze'), {
-    method: 'POST', headers: { 'X-Hypori-Request': '1' }, body, signal,
+    method: 'POST', headers: { 'X-Askme-Request': '1' }, body, signal,
   })
   return parseLegalResponse(await readResponse(response), mode, provider)
 }

@@ -22,16 +22,16 @@ import { createLegalRouter } from './legalRouter.ts'
  * Simple cookie parser middleware - parses Set-Cookie headers into req.cookies object
  */
 function cookieParserMiddleware(): express.Handler {
-  return (_req: Request, _res: Response, next: express.NextFunction) => {
-    const req = _req as any
+  return (req: Request, _res: Response, next: express.NextFunction) => {
     const cookieHeader = req.get('cookie') || ''
-    req.cookies = {}
+    const cookies: Record<string, string> = {}
+    req.cookies = cookies
 
     if (cookieHeader) {
       cookieHeader.split(';').forEach((cookie: string) => {
         const [name, ...rest] = cookie.trim().split('=')
         if (name && rest.length > 0) {
-          req.cookies[decodeURIComponent(name)] = decodeURIComponent(rest.join('='))
+          cookies[decodeURIComponent(name)] = decodeURIComponent(rest.join('='))
         }
       })
     }
@@ -320,7 +320,7 @@ export function createFAQApp({
     // Check knowledge request validity before checking provider existence
     if (useKnowledge) {
       const same = isSameOrigin(request)
-      const header = request.get('x-hypori-request') === '1'
+      const header = request.get('x-askme-request') === '1'
       const json = request.is('application/json')
       if (!same || !header || !json) {
         response.status(403).json({ error: 'Knowledge requests must originate from this local application.' })

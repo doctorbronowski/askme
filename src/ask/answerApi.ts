@@ -47,7 +47,7 @@ export async function requestAnswer(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(useKnowledge ? { 'X-Hypori-Request': '1' } : {}),
+      ...(useKnowledge ? { 'X-Askme-Request': '1' } : {}),
     },
     body: JSON.stringify({ question, history, provider, ...(useKnowledge ? { useKnowledge: true } : {}) }),
   })

@@ -12,7 +12,7 @@ async function knowledgeRequest(path: string, options: RequestInit = {}): Promis
   const response = await fetch(apiUrl(`knowledge${path}`), {
     ...options,
     headers: {
-      'X-Hypori-Request': '1',
+      'X-Askme-Request': '1',
       ...(options.method && options.method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
     },
   })
@@ -303,7 +303,7 @@ function KnowledgePage() {
       const response = await fetch(apiUrl('knowledge/auth/unlock'), {
         method: 'POST',
         headers: {
-          'X-Hypori-Request': '1',
+          'X-Askme-Request': '1',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ password: unlockPassword }),
